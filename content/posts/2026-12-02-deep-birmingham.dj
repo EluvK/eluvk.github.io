@@ -45,7 +45,7 @@ Gemini 当时告诉我，本地显卡完全够用：
 - **FiLM 与集合上下文**：动作特征进一步扩到 301 维，用状态向量对每个候选动作做 **FiLM 调制**（相当于根据当前局势动态缩放不同动作特征的重要性），并把所有合法候选的平均表征拼进打分器，让网络给某个动作打分时能“货比三家”，知道场上还有哪些替代方案；价值头则用跨局可比的归一化名次 `rank_head(4)` 和胜者分类 `winner_head(4)` 替代了单局内波动的 z-score。
 - **转向 102 个实体 Token 的 Transformer（9 月上旬）**：手写几百维动作特征维护成本太高，9 月初直接把状态和动作重构为 **102 个实体 Token**（49 槽位 + 39 边 + 9 商人 + 4 席位 + 1 全局）送入 **4 层 Pre-LN Transformer**（`d_model=192, heads=6`），补上位置嵌入、跨节点/边/商人共享的地点嵌入，以及防止 4 个席位信息在全局平均池化里被另外 98 个地图 Token 淹没的分组池化 `summary_proj`。动作端不再手写长特征，而是通过索引直接去抓取自己涉及的城市、边、商人、产业和卡牌对应的 Token 表征。随后又补上了绝对分预测头 `abs_vp_head` 和防策略崩塌的 KL 散度正则。
 
-![平铺池化与图结构表示对比](https://github.com/EluvK/eluvk.github.io/raw/master/content/assets/deep_birmingham/01-board-vs-graph.png)
+![平铺池化与图结构表示对比](https://github.com/EluvK/eluvk.github.io/raw/master/content/assets/2026-12/deep_birmingham/01-board-vs-graph.png)
 
 > 图 1：从早期的平铺池化（丢失空间距离与拓扑连接）演进到原生图节点与关系边结构。
 
@@ -94,7 +94,7 @@ v2 在不重写底层 `GameState` 的前提下，在上面套了一层 `PendingA
 
 这一刀下去，整个游戏的所有微步被映射到一个**固定 232 维、且没有任何槽位语义重叠**的动作空间里（建造目标 76 维、连接边 39 维、研发行业 6 维、卖货格 36 维、地图取煤铁酒格 34 维、商人啤酒 9 维、市场买资源 1 维、27 种牌选牌 27 维，加上贷款/侦察/跳过/结束 4 维）。Part One 那个几百上千个变长候选的噩梦直接消失了。
 
-![摊平动作表与232维微步拆解对比](https://github.com/EluvK/eluvk.github.io/raw/master/content/assets/deep_birmingham/02-flat-vs-microstep.png)
+![摊平动作表与232维微步拆解对比](https://github.com/EluvK/eluvk.github.io/raw/master/content/assets/2026-12/deep_birmingham/02-flat-vs-microstep.png)
 
 > 图 2：左侧是 v1 把动作、手牌和资源路径乘在一起导致的组合爆炸；右侧是 v2 的分步微步状态机与单分支自动推进。
 
@@ -137,7 +137,7 @@ v2 跑进自博弈以后，很快又露出了两个新问题：
 
 通过宏分组前向计算（`forward_macros`），现在一个宏观回合无论拆成几个微步，沉重的 6 层 RGT 主干**只运行一次**，产出的盘面理解同时交给下面三个专业模块：
 
-![v3三层分层网络分工示意](https://github.com/EluvK/eluvk.github.io/raw/master/content/assets/deep_birmingham/03-v3-three-tier-brain.png)
+![v3三层分层网络分工示意](https://github.com/EluvK/eluvk.github.io/raw/master/content/assets/2026-12/deep_birmingham/03-v3-three-tier-brain.png)
 
 > 图 3：每个宏回合只运行一次 6 层 RGT 编码，结果按职责分发给战略、战术与手牌执行三个层级。
 
@@ -155,7 +155,7 @@ v2 跑进自博弈以后，很快又露出了两个新问题：
 
 我们把这些严格无泄露的确定得分在 Rust 侧直接算成 $\mathrm{VP}_{\text{known}}$，网络再也不用从零拟合总分，而是拆成两段残差去预测未来的未知增量：
 
-![两时代残差望远镜算分拆解](https://github.com/EluvK/eluvk.github.io/raw/master/content/assets/deep_birmingham/04-vp-telescoping.png)
+![两时代残差望远镜算分拆解](https://github.com/EluvK/eluvk.github.io/raw/master/content/assets/2026-12/deep_birmingham/04-vp-telescoping.png)
 
 > 图 4：已知锁定分数直接精确计算，网络只用 HL-Gauss 分布预测运河与铁路两个时代的未来得分增量。
 
@@ -185,7 +185,7 @@ v2 跑进自博弈以后，很快又露出了两个新问题：
 ## 演进速查表
 
 | 代际与时间 | 状态表示 | 动作空间 | 价值与搜索 | 参数规模 |
-| :--- | :--- | :--- | :--- | :--- |
+| - | - | - | - | - |
 | **v0 MLP** (`2026.08`) | 49 槽位 + 39 边平铺池化（含对手真实手牌） | 1316 固定动作表 | 单标量 `tanh` z-score / 常规 ISMCTS | ~0.55M |
 | **v1 GNN/FiLM** (`2026.08 下旬`) | 节点/边 3 轮消息传递 | 变长候选特征（最高 301 维）+ 集合上下文 | 4P Rank + Winner 头 | ~0.6M |
 | **v1 Transformer** (`2026.09`) | 102 实体 Token（4 层 Transformer，混有采样手牌） | 实体索引引用候选 | 4P Value / Winner / AbsVP | ~2.0M |
