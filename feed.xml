@@ -1,0 +1,1870 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+<link href="https://eluvk.github.io/feed.xml" rel="self" type="application/atom+xml"/>
+<link href="https://eluvk.github.io" rel="alternate" type="text/html"/>
+<updated>2026-12-02T07:00:29.852Z</updated>
+<id>https://eluvk.github.io/feed.xml</id>
+<title type="html">eluvk</title>
+<subtitle>Yet another programming blog by eluvk.</subtitle>
+<author><name>EluvK</name></author>
+
+<entry>
+<title type="text">Deep Birmingham</title>
+<link href="https://eluvk.github.io/2026/12/02/deep-birmingham.html" rel="alternate" type="text/html" title="Deep Birmingham" />
+<published>2026-12-02T00:00:00+00:00</published>
+<updated>2026-12-02T00:00:00+00:00</updated>
+<id>https://eluvk.github.io/2026/12/02/deep-birmingham</id>
+<author><name>EluvK</name></author>
+<summary type="html"><![CDATA[2026.08]]></summary>
+<content type="html" xml:base="https://eluvk.github.io/2026/12/02/deep-birmingham.html"><![CDATA[
+    <h1>
+    <a href="#Deep-Birmingham"><span>Deep Birmingham</span> <time datetime="2026-12-02">Dec 2, 2026</time></a>
+    </h1>
+<section id="Part-One-AI">
+
+    <h2>
+    <a href="#Part-One-AI"><span>Part One: 做个辅助 AI</span> </a>
+    </h2>
+<p><span>2026.08</span></p>
+<p><span>从杭州离开以后就失去了现实的桌游搭子，转战到 TTS 桌游模拟器上玩</span><a href="https://boardgamegeek.com/boardgame/224517/brass-birmingham"><span>《工业革命：伯明翰》</span></a><span>。对这个游戏的数值认知有了进一步的理解，整体规划能力的训练效果也比线下提升得更快——信息明确，有脚本辅助，不会被找钱算分这种琐事占据心力。前几天闲着无聊的时候，突然想到可以试试做一个伯明翰桌游的神经网络 AI。此前听说过有人做过《璀璨宝石：对决》的 AI，虽然伯明翰要复杂得多，还是在 Gemini 的撺掇下开启了新项目。</span></p>
+<p><span>初始的技术路线和 Gemini 规划得很清晰：用 Rust 写一个游戏引擎，模拟游戏状态数据，做操作合法性校验，先写出几个启发式策略跑基线；再用 PyO3 把这些数据结构和函数接口导出给 Python，把棋盘状态转成张量，用 PyTorch 训练神经网络。推理服务放在哪一端都行，只要输入一个局面，能吐出排名前几的推荐走法就行——以后甚至可以在 TTS 里写个插件读取盘面，直接调用这个接口做对局辅助。</span></p>
+<p><span>Gemini 当时告诉我，本地显卡完全够用：</span></p>
+
+<figure class="blockquote">
+<blockquote><p><span>《伯明翰》的状态空间虽然复杂，但其棋盘数据（地图点位、资源、手牌）用张量表示出来，尺寸其实很小（比如 </span><span class="math inline">\(100 \times 100\)</span><span> 级别的特征矩阵）。不需要训练百亿参数的模型，只需要训练一个几十万到几百万参数的轻量级 Policy-Value 神经网络（比如小型 ResNet 或 GNN）。</span></p>
+</blockquote>
+
+</figure>
+<p><span>后来的事实证明，显卡确实没成为瓶颈——因为根本还没轮到 GPU 发力，CPU 就先堵死了。</span></p>
+<section id="1-1-1316">
+
+    <h3>
+    <a href="#1-1-1316"><span>1.1 初代引擎与“1316 格答题卡”的算力瓶颈</span> </a>
+    </h3>
+<p><span>参考规则书文档和两个开源项目，半个小时就搭好了 Rust 引擎框架。但规则正确性的验收返工了很多次，模型对规则书和参考代码的注释理解有偏差，好几处边缘逻辑都写错了（比如铁路时代不能建 1 级除了陶瓷的限制、消耗免费资源的优先级等）。好在规则本身是有限且可验证的，靠手工补些易错的单元测试，还是磨出了一个能跑通的版本。</span></p>
+<p><span>但一进入搜索和训练阶段，问题就暴露在动作空间上。</span></p>
+<p><span>在任意一个伯明翰回合里，一个合法操作由几部分拼起来：</span></p>
+<ol>
+<li>
+<strong><strong><span>动作大类</span></strong></strong><span>：基础共 7 种（建造、修路、研发、卖货、贷款、侦察、跳过；到了铁路时代，修路动作还包含“花一份铁同时铺两条路”的双铁路组合，复杂度变成 </span><span class="math inline">\(O(n^2)\)</span><span>）。</span>
+</li>
+<li>
+<strong><strong><span>手牌</span></strong></strong><span>：手里最多 8 张牌，不同动作要丢 1 张或 3 张（侦察需要弃 3 留 2）。</span>
+</li>
+<li>
+<strong><strong><span>目标与资源来源</span></strong></strong><span>：全图 20 座城市共 49 个建造槽位（加上两个农场里的啤酒厂）、5 个商人地点的 9 个卖货需求位、39 条连线，以及买煤买铁时到底从哪一座矿场或市场拿货。</span>
+</li>
+</ol>
+<p><span>最早一版为了省事，Agent 把这些组合按固定规则摊平成一张包含 </span><strong><strong><span>1316 个槽位的动作表</span></strong></strong><span>（</span><code>policy_table_size = 1316</code><span>）。</span></p>
+<p><span>最早写出来的初代网络非常朴素，就是一个</span><strong><strong><span>多层感知机（MLP）</span></strong></strong><span>——你可以把它理解成最基础的数值打分器：把 </span><code>board(17, 49)</code><span>（49 个格子的状态）和 </span><code>links(6, 39)</code><span>（39 条连线的状态）各自通过线性层压扁后，直接求</span><strong><strong><span>均值和最大值（Mean/Max Pooling）</span></strong></strong><span>，再和全局信息 </span><code>global(50)</code><span>、己方手牌 </span><code>own_hand(35)</code><span> 以及当时图省事直接塞进去的</span><strong><strong><span>三家对手手牌 </span><code>opp_hands(105)</code></strong></strong><span> 拼成一条长向量，过两层 256 维全连接层后，直接输出 1316 个动作的分数，以及一个用 </span><code>tanh</code><span> 压缩到 </span><code>[-1, 1]</code><span> 的己方终局预期分。</span></p>
+<p><span>这套做法很快遇到两个硬伤：</span></p>
+<ol>
+<li>
+<strong><strong><span>CPU 先被打穿，GPU 只能干等</span></strong></strong><span>：每走一步 MCTS（蒙特卡洛树搜索，可以理解为在脑内提前推演几十步的树状草稿纸），CPU 都要重新算一遍这 1316 个槽位里哪几十个是合法的，把不合法的全部屏蔽掉。再加上伯明翰有暗牌，单人视角下不能看对手真实手牌，必须用 </span><strong><strong><span>ISMCTS（不完全信息蒙特卡洛树搜索）</span></strong></strong><span>——先盲猜几组合理的对手手牌塞进模拟世界里推演，而不同模拟世界之间没法共享搜索树，计算量直接成倍叠加。即便把 MCTS 从 Python 移植到 Rust，CPU 吞吐还是远远不够。</span>
+</li>
+<li>
+<strong><strong><span>启发式教师的天花板与高昂的调优成本</span></strong></strong><span>：用 AlphaZero 思路起步需要一批启发式对局做热身（Behavior Cloning）。给伯明翰写启发式规则比想象中繁琐得多，每个时代、每种动作的权重都要反复手调，让 AI 自己去改规则代码又极其耗费 Token。折腾了好几天，才算让纯启发式对局不再动不动破产，均分勉强打到 120 分上下。</span>
+</li>
+</ol>
+</section>
+<section id="1-2-1316-GNN-Transformer">
+
+    <h3>
+    <a href="#1-2-1316-GNN-Transformer"><span>1.2 从 1316 格菜单到 GNN、Transformer，再到暂停</span> </a>
+    </h3>
+<p><span>整个 8 月到 9 月中旬，神经网络的架构其实经历了一轮很密集的试错，核心都在解决“怎么让网络真正看懂一张地图和一把手牌”：</span></p>
+<ul>
+<li>
+<strong><strong><span>分叉头与 4 人同时估分</span></strong></strong><span>：把 1316 维的单一策略输出拆成 </span><code>type_head(7)</code><span>（先估 7 个动作大类的偏好）加 </span><code>goal_head(1316)</code><span>（再估具体槽位），缓解稀疏槽位学不到梯度的问题；同时把价值头从 1 维改成 4 维无 </span><code>tanh</code><span> 输出，一次前向同时估出 4 个人的归一化得分，省掉了对局里换 4 次视角重新编码的开销；顺手加了一个 </span><code>econ_head(2)</code><span> 辅助预测当前收入和现金，逼主干网络记住经济指标。</span>
+</li>
+<li>
+<strong><strong><span>撕掉固定表，改成候选打分</span></strong></strong><span>：放弃 1316 固定动作表。改成由 Rust 引擎先算出当下所有合法的具体走法，把每个候选动作编码成 208 维（随后扩到 235 维）特征向量，网络只负责逐个给候选动作打分，再也不用耗费容量去学“哪些动作合法”。</span>
+</li>
+<li>
+<strong><strong><span>引入 3 层 GNN</span></strong></strong><span>：初代网络把 49 个格子直接取平均，等同于把伯明翰地图剪碎了倒进搅拌机，网络分不清“伯明翰和考文垂相邻”还是隔着大半张图。这一版引入了</span><strong><strong><span>图神经网络（GNN）</span></strong></strong><span>：先把 49 个槽位聚合回城市节点，加上节点和边的位置嵌入，沿着真实的 39 条运河/铁路边（并显式带上经停北/南啤酒农场的 </span><code>via_farms</code><span> 关联）做 </span><strong><strong><span>3 轮边与点的消息传递</span></strong></strong><span>。网络第一次有了拓扑连通的概念。</span>
+</li>
+<li>
+<strong><strong><span>FiLM 与集合上下文</span></strong></strong><span>：动作特征进一步扩到 301 维，用状态向量对每个候选动作做 </span><strong><strong><span>FiLM 调制</span></strong></strong><span>（相当于根据当前局势动态缩放不同动作特征的重要性），并把所有合法候选的平均表征拼进打分器，让网络给某个动作打分时能“货比三家”，知道场上还有哪些替代方案；价值头则用跨局可比的归一化名次 </span><code>rank_head(4)</code><span> 和胜者分类 </span><code>winner_head(4)</code><span> 替代了单局内波动的 z-score。</span>
+</li>
+<li>
+<strong><strong><span>转向 102 个实体 Token 的 Transformer（9 月上旬）</span></strong></strong><span>：手写几百维动作特征维护成本太高，9 月初直接把状态和动作重构为 </span><strong><strong><span>102 个实体 Token</span></strong></strong><span>（49 槽位 + 39 边 + 9 商人 + 4 席位 + 1 全局）送入 </span><strong><strong><span>4 层 Pre-LN Transformer</span></strong></strong><span>（</span><code>d_model=192, heads=6</code><span>），补上位置嵌入、跨节点/边/商人共享的地点嵌入，以及防止 4 个席位信息在全局平均池化里被另外 98 个地图 Token 淹没的分组池化 </span><code>summary_proj</code><span>。动作端不再手写长特征，而是通过索引直接去抓取自己涉及的城市、边、商人、产业和卡牌对应的 Token 表征。随后又补上了绝对分预测头 </span><code>abs_vp_head</code><span> 和防策略崩塌的 KL 散度正则。</span>
+</li>
+</ul>
+
+<figure>
+
+<img alt="平铺池化与图结构表示对比" src="https://github.com/EluvK/eluvk.github.io/raw/master/content/assets/2026-12/deep_birmingham/01-board-vs-graph.png">
+</figure>
+
+<figure class="blockquote">
+<blockquote><p><span>图 1：从早期的平铺池化（丢失空间距离与拓扑连接）演进到原生图节点与关系边结构。</span></p>
+</blockquote>
+
+</figure>
+<p><span>但到了 </span><strong><strong><span>9 月中旬</span></strong></strong><span>，训练彻底卡住了。无论怎么调学习率和探索噪声，自博弈分数就是涨不上去，策略动不动就塌缩成单一套路。我提交了一笔写着 </span><strong><strong><code>Tried, not Tired.</code></strong></strong><span> 的 commit，把项目先挂起了。</span></p>
+<p><span>后来回头复盘，初代（v1）卡死在三个结构性死结上：</span></p>
+<ol>
+<li>
+<strong><strong><span>候选组合爆炸</span></strong></strong><span>：只要保留“宏动作 × 具体用哪张牌 × 从哪拿煤铁酒”的笛卡尔积展开，一个普通回合动辄就是几百个近乎重复的合法候选。MCTS 的模拟次数本来就不多，被几百个分支一摊薄，深度根本展不开，最后不得不靠启发式算法先裁剪出 shortlist——可一旦裁错了，神经网络自己根本学不到。</span>
+</li>
+<li>
+<strong><strong><span>隐藏信息边界不干净</span></strong></strong><span>：最早直接输入了 </span><code>opp_hands(105)</code><span>；9 月重构后虽然拆出了 </span><code>SEAT_HAND_REAL</code><span>、</span><code>SEAT_HAND_SAMPLED</code><span> 和 </span><code>SEAT_HAND_PUBLIC</code><span>，但往席位输入里塞“采样手牌”依然会导致观测空间存在不干净的分布偏移与泄露风险。</span>
+</li>
+<li>
+<strong><strong><span>测试期动作变形</span></strong></strong><span>：最后几天为了看曲线上涨，甚至在代码里加了按最低分过滤样本的 </span><code>min_vp</code><span>，还尝试过把商人开局随机分布写死，已经偏离了真实游戏规则。</span>
+</li>
+</ol>
+<hr>
+</section>
+</section>
+<section id="Part-Two">
+
+    <h2>
+    <a href="#Part-Two"><span>Part Two: 做个对战平台</span> </a>
+    </h2>
+<p><span>中间因为一些事情停歇了两个月。11 月中看到了一个泰国人做的伯明翰对战平台，界面和交互流程做十分优秀，但服务器架在海外，套了完整的 CloudFlare 防护，对于大陆玩家来说访问延迟和断连问题都挺明显，看着还是只有少数人有能力翻出去玩。正好我自己手里已经有一套校验过的 Rust 引擎，干脆顺手自己搭一个联机对战平台。前端的事情虽然我只会皮毛，但是 Gemini 大人神力，仅仅 4 天时间从零到网站部署完成上线，群友打完出第一局对战，到目前 2 周过去，功能持续迭代，每天有四五十人登录，20 局真实对局，几乎已经全面替代了 TTS 平台成为群友的日常选择了。这部分的开发过程给到我的各种震撼太多了可以后面单独写。</span></p>
+<p><span>回归主题，平台搭起来以后，本来初衷是奔着“社区有更现代的地方下棋”去的，但是突然意识到这里还有机会顺便接着做之前停下来的 AI 训练。因为有了真实对局数据，很多之前靠假设解决的问题都能直接用数据验证，甚至还有一个真实的训练场而不仅仅是 AI 自己对弈，混战游戏仅通过自对弈训练是很难覆盖到的。</span></p>
+<ol>
+<li>
+<strong><strong><span>用真实对局做规则回归与基准检验</span></strong></strong><span>：把去除了用户信息的线上对局回放逐手喂给 Rust 引擎做差分校验，彻底补上了 Part One 仅靠手写单元测试难免留下的边缘规则盲区；同时这批高质量对局也可以作为参照基准，用来检验 AI 的打法是不是真的符合人类常识。</span>
+</li>
+<li>
+<strong><strong><span>AI 形态变成无状态在线推理服务</span></strong></strong><span>：既然有了网页端，AI 没必要再死磕在本地单机脚本里，完全可以抽成一个独立隔离的无状态推理服务接进平台里——只接收严格不包含对手暗牌的公共盘面信息，既能在平台里当陪练对手，也能在复盘时给出单步分析。</span>
+</li>
+</ol>
+<p><span>基础设施齐了，11 月下旬干脆把之前那套架构推倒，从头开始写 </span><strong><strong><span>v2</span></strong></strong><span>。</span></p>
+<hr>
+</section>
+<section id="Part-Three-v2-232-6-RGT">
+
+    <h2>
+    <a href="#Part-Three-v2-232-6-RGT"><span>Part Three: v2 重构——无泄露红线、232 维微步与 6 层 RGT</span> </a>
+    </h2>
+<p><span>2026.11</span></p>
+<p><span>重启的第一步不是写网络，而是把 v1 踩过的坑写成几条死规矩：</span></p>
+<ul>
+<li>
+<strong><strong><span>输入绝不允许有任何隐藏信息泄露</span></strong></strong><span>：对手手牌、未翻开牌库顺序、随机数种子全部隔离。测试里专门写了一个检查：哪怕在内存里把对手的三副手牌和剩余牌库全篡改成别的牌，送进网络的张量必须做到</span><strong><strong><span>字节级完全一致</span></strong></strong><span>。</span>
+</li>
+<li>
+<strong><strong><span>不改官方规则，不做低分过滤</span></strong></strong><span>：禁止用 </span><code>min_vp</code><span> 挑食，训练数据全部保留真实对局的自然分布。</span>
+</li>
+<li>
+<strong><strong><span>搜索必须打得过纯直觉</span></strong></strong><span>：任何版本如果加了 MCTS 搜半天，胜率反而不如神经网络看一眼盘面直接拍出来的裸策略，说明结构或者估值一定有问题，不允许往后推进。</span>
+</li>
+</ul>
+<section id="3-1-232-Micro-step-MDP">
+
+    <h3>
+    <a href="#3-1-232-Micro-step-MDP"><span>3.1 根治组合爆炸：232 维 Micro-step MDP</span> </a>
+    </h3>
+<p><span>v1 为什么慢、为什么搜不深？因为人类打伯明翰根本不是一次性在“500 个排列组合”里挑一个，而是</span><strong><strong><span>分步做决定</span></strong></strong><span>。</span></p>
+<p><span>v2 在不重写底层 </span><code>GameState</code><span> 的前提下，在上面套了一层 </span><code>PendingAction</code><span> 状态机，把一个完整的玩家动作拆成 2 到 4 个小步，称为 </span><strong><strong><span>Micro-step（微步）</span></strong></strong><span>：</span></p>
+<ul>
+<li>
+<span>第一步站在回合边界（</span><code>Idle</code><span>），你只需要在几十个宏观目标里拍板：比如“在伯明翰建造 1 级棉纺厂”。</span>
+</li>
+<li>
+<span>选完目标进入执行阶段（</span><code>Pending</code><span>），下一步只问“你要丢手里哪张牌”。如果手头只有唯一一张合法牌（或者全图只有一座煤矿能供煤），状态机不浪费任何思考，</span><strong><strong><span>确定性自动跳过</span></strong></strong><span>。</span>
+</li>
+<li>
+<span>对于双铁路铺设、双研发、多格同时卖货这种会产生顺序重复的动作，按规范序号强制去重。</span>
+</li>
+</ul>
+<p><span>这一刀下去，整个游戏的所有微步被映射到一个</span><strong><strong><span>固定 232 维、且没有任何槽位语义重叠</span></strong></strong><span>的动作空间里（建造目标 76 维、连接边 39 维、研发行业 6 维、卖货格 36 维、地图取煤铁酒格 34 维、商人啤酒 9 维、市场买资源 1 维、27 种牌选牌 27 维，加上贷款/侦察/跳过/结束 4 维）。Part One 那个几百上千个变长候选的噩梦直接消失了。</span></p>
+
+<figure>
+
+<img alt="摊平动作表与232维微步拆解对比" src="https://github.com/EluvK/eluvk.github.io/raw/master/content/assets/2026-12/deep_birmingham/02-flat-vs-microstep.png">
+</figure>
+
+<figure class="blockquote">
+<blockquote><p><span>图 2：左侧是 v1 把动作、手牌和资源路径乘在一起导致的组合爆炸；右侧是 v2 的分步微步状态机与单分支自动推进。</span></p>
+</blockquote>
+
+</figure>
+</section>
+<section id="3-2-27">
+
+    <h3>
+    <a href="#3-2-27"><span>3.2 27 维守恒记牌器与“只出不进”的猜牌头</span> </a>
+    </h3>
+<p><span>以前 v1 用 35 维表示手牌，里面给 5 个商人和 2 个农场留了永远不会出现的地名牌空位，还把一张双产业牌拆成两个行业计数，导致牌堆总数不守恒。</span></p>
+<p><span>v2 把所有卡牌重新整理成精确的 </span><strong><strong><span>27 维 </span><code>CardKind</code></strong></strong><span>：20 座城市地点牌 + 5 种产业牌（棉纺/制造双产业算 1 种）+ 2 种万用牌。因为除了你自己的手牌和所有人明面弃掉的牌外，整副牌库总量是固定的，引擎直接算出一个 25 维的</span><strong><strong><span>公开未现身卡池记牌器</span></strong></strong><span>，并明确区分“运河时代面朝下暗烧 4 张死牌”和“铁路时代 0 张暗烧”。</span></p>
+<p><span>至于对手手里可能握着什么牌，我们在网络末端额外长了一个输出头 </span><strong><strong><code>Opponent Hand Belief Head (B, 3, 25)</code></strong></strong><span>，用公开未现身卡池的对数先验做基准，预测 3 名对手各自持牌的概率分布。关键在于它是</span><strong><strong><span>只输出、绝不反向喂回输入</span></strong></strong><span>的——只在 MCTS 做不完全信息模拟（determinization）抽样假设对手手牌时用来加权，不污染网络对当前局面的观测。</span></p>
+</section>
+<section id="3-3-6-Transformer-RGT">
+
+    <h3>
+    <a href="#3-3-6-Transformer-RGT"><span>3.3 6 层关系图 Transformer（RGT）</span> </a>
+    </h3>
+<p><span>v1 的 Transformer 把 102 个零散格子排成一队做自注意力，注意力矩阵是 </span><span class="math inline">\(102 \times 102\)</span><span>。v2 把所有实体压缩成 </span><strong><strong><span>33 个图原生节点</span></strong></strong><span>（20 城市 + 5 商人 + 2 啤酒农场 + 4 席位 + 1 全局 + 1 Pending）和 </span><strong><strong><span>39 条动态边</span></strong></strong><span>，注意力矩阵直接缩成 </span><span class="math inline">\(33 \times 33\)</span><span>，计算面积减小到原来的约十分之一（9.6 倍），参数量约 </span><strong><strong><span>7.5M</span></strong></strong><span>（</span><code>d_model=256, heads=8</code><span>）。</span></p>
+<p><span>之所以叫 </span><strong><strong><span>Relational Graph Transformer（RGT）</span></strong></strong><span>，是因为它不是普通的序列注意力：在每一层的自注意力打分里，我们直接加上了地图两点间最短路径（SPD）的静态偏置，以及 39 条运河/铁路边当前的实时通行特征偏置（Pairwise Edge Bias）；节点算完一轮交互后，再由两端城市节点对称更新这 39 条边的状态（Dual Edge Update）。</span></p>
+<p><span>简单说，网络在看地图时，眼里既有全局视野（任何两个节点都能直接交换信息），又时刻带着一张实时更新的交通距离导航表。</span></p>
+</section>
+<section id="3-4-140-7">
+
+    <h3>
+    <a href="#3-4-140-7"><span>3.4 批量搜索与 140.7 分启发式教师</span> </a>
+    </h3>
+<p><span>解决 CPU 瓶颈的最后一环是搜索并发：</span><strong><strong><code>BatchedGumbelRunner</code></strong></strong><span>。把几十局游戏的 MCTS 叶子节点评估请求攒到一个批次里再喂给 GPU，GPU 终于不用干等 CPU 吐数据了，用的是对小模拟次数非常友好的 </span><strong><strong><span>Gumbel-MCTS</span></strong></strong><span> 算法。</span></p>
+<p><span>与此同时，顺手用统一 VP 等价评估公式把 Rust 启发式教师也重构了一遍（加了无泄露 2-ply 预判和终局规划），500 局自博弈均分从 116 分提到了 </span><strong><strong><span>140.68 VP</span></strong></strong><span>（胜者均分 157.23 VP，零分局为 0），而且只用 Rust 跑一局只要不到 1 秒。拿这个 140.7 分的教师蒸馏热身并过门禁测试，v2 第一次稳定地打出了“MCTS 搜索明显强于裸 Policy 网络”的结果。</span></p>
+<hr>
+</section>
+</section>
+<section id="Part-Four-v3">
+
+    <h2>
+    <a href="#Part-Four-v3"><span>Part Four: v3 分层大脑与“两时代残差”算账法</span> </a>
+    </h2>
+<p><span>2026.11 下旬</span></p>
+<p><span>v2 跑进自博弈以后，很快又露出了两个新问题：</span></p>
+<ol>
+<li>
+<strong><strong><span>算力浪费</span></strong></strong><span>：走一个完整的“建厂”动作可能要经过 3 个微步（选城 → 选牌 → 选矿），v2 在每个微步里都要把沉重的 6 层 RGT 地图主干重跑一遍，其实这中间地图根本没怎么变。</span>
+</li>
+<li>
+<strong><strong><span>算分笨重且领先躺平</span></strong></strong><span>：让网络直接去猜“这人最后拿多少分”，在运河时代就要猜几十步以后的铁路总分，误差大；而且一旦用了类似 </span><code>tanh</code><span> 这种会饱和的效用函数，AI 只要领先对手十来分，曲线就平了，后面就开始乱打不怎么追分。</span>
+</li>
+</ol>
+<p><span>随后，架构升级到目前的 </span><strong><strong><code>v3-hierarchical</code></strong></strong><span>（参数量约 </span><strong><strong><span>13.81M</span></strong></strong><span>，v4 编码扩展到 36 节点 + 8 张量组，把 </span><code>pending(206)</code><span> 移出 RGT，塞进了最近 12 步公开历史动作 </span><code>history(12, 48)</code><span>）。</span></p>
+<section id="4-1">
+
+    <h3>
+    <a href="#4-1"><span>4.1 每次大动作只读一次图，把思考拆成三层</span> </a>
+    </h3>
+<p><span>通过宏分组前向计算（</span><code>forward_macros</code><span>），现在一个宏观回合无论拆成几个微步，沉重的 6 层 RGT 主干</span><strong><strong><span>只运行一次</span></strong></strong><span>，产出的盘面理解同时交给下面三个专业模块：</span></p>
+
+<figure>
+
+<img alt="v3三层分层网络分工示意" src="https://github.com/EluvK/eluvk.github.io/raw/master/content/assets/2026-12/deep_birmingham/03-v3-three-tier-brain.png">
+</figure>
+
+<figure class="blockquote">
+<blockquote><p><span>图 3：每个宏回合只运行一次 6 层 RGT 编码，结果按职责分发给战略、战术与手牌执行三个层级。</span></p>
+</blockquote>
+
+</figure>
+<ul>
+<li>
+<strong><strong><span>L1 战略规划器（</span><code>StrategicPlanner</code><span>）</span></strong></strong><span>：盯着开局手牌、顺位和最近 12 步全场公开动作历史，先定下几个宏观判断——“本时代剩下的动作大类怎么分配（12 维 </span><code>era_plan</code><span>）”、“这把属于 7 种流派里的哪一种”、“这一回合两步连招打算怎么配合（64 类 </span><code>turn_pair</code><span>）”，以及“自己和三个对手下一动大概想干嘛”。</span>
+</li>
+<li>
+<strong><strong><span>L2 宏观战术头（</span><code>MacroTacticalHead</code><span>）</span></strong></strong><span>：只在回合起点（</span><code>Idle</code><span>）工作，直接决定大方向——去哪座城建什么、修哪条路、卖哪块货，完全不被“等会儿该丢哪张废牌”的细节干扰。</span>
+</li>
+<li>
+<strong><strong><span>L3-A 留牌估价网 + L3-B 执行解码器</span></strong></strong><span>：</span><code>CardValuationNet</code><span> 一次性扫过当前手牌和盘面，给全部 27 种牌打出一个保留价值 </span><code>card_keep_values</code><span>；等进入具体的 </span><code>Pending</code><span> 选牌或取资源步骤时，轻量级的 </span><code>ExecutionDecoder</code><span>（2 层 Cross-Attention）再结合局部状态微调。尤其在选牌时，我们给网络加了一个直接的结构偏置：</span>
+<span class="math display">\[\text{logit}[c] = -\text{card_keep_values}[c] + \delta[c]\]</span>
+<span>意思很直白：默认优先丢掉保留价值最低的牌，除非有明确理由（比如造这座城必须这张地点牌）才去动偏移量 </span><span class="math inline">\(\delta[c]\)</span><span>。</span>
+</li>
+</ul>
+<p><span>配合这个结构，我们在搜索树内部顺手做了</span><strong><strong><span>树内宏折叠弃牌（Macro-Collapsed Card Folding）</span></strong></strong><span>：除了搜索根节点（玩家真正要出手的那一步）必须仔细权衡用哪张牌外，推演树深处的纯弃牌或深层选牌分支，直接拿 </span><code>-card_keep_values</code><span> 贪心挑最不值钱的牌快进，不浪费推理算力。实测在 </span><code>full_sims = 24</code><span> 的搜索配置下，总 GPU 评估次数直接下降了 </span><strong><strong><span>29.6%</span></strong></strong><span>。</span></p>
+</section>
+<section id="4-2">
+
+    <h3>
+    <a href="#4-2"><span>4.2 望远镜算分法：落袋为安 + 预测增量分布</span> </a>
+    </h3>
+<p><span>关于怎么估分，v3 做了一个很符合伯明翰计分机制的拆解。一场比赛打到一半，有很多分数其实是</span><strong><strong><span>已经锁死、不用再猜的</span></strong></strong><span>：运河时代已有的分、当前时代已经翻面的板块分、当前连线稳吃的分。</span></p>
+<p><span>我们把这些严格无泄露的确定得分在 Rust 侧直接算成 </span><span class="math inline">\(\mathrm{VP}_{\text{known}}\)</span><span>，网络再也不用从零拟合总分，而是拆成两段残差去预测未来的未知增量：</span></p>
+
+<figure>
+
+<img alt="两时代残差望远镜算分拆解" src="https://github.com/EluvK/eluvk.github.io/raw/master/content/assets/2026-12/deep_birmingham/04-vp-telescoping.png">
+</figure>
+
+<figure class="blockquote">
+<blockquote><p><span>图 4：已知锁定分数直接精确计算，网络只用 HL-Gauss 分布预测运河与铁路两个时代的未来得分增量。</span></p>
+</blockquote>
+
+</figure>
+<p><span>这里还用了一个叫 </span><strong><strong><span>HL-Gauss</span></strong></strong><span> 的分布分类头：相比直接让神经网络回归一个单点数字（容易被极个别高分或崩盘局拉偏），它把未来增量切分成一个个区间桶——运河未来预测 </span><strong><strong><span>52 个分桶</span></strong></strong><span>（覆盖 </span><code>[-10, 120]</code><span>），铁路未来预测 </span><strong><strong><span>76 个分桶</span></strong></strong><span>（覆盖 </span><code>[-10, 180]</code><span>），让网络输出一条平滑的概率分布再求期望。</span></p>
+<p><span>在 MCTS 搜索树内部回传分数时，v3 彻底抛弃了会饱和的 </span><code>tanh</code><span>，改用</span><strong><strong><span>线性真实分差效用 </span><span class="math inline">\(U_{\text{VP}}\)</span></strong></strong><span>：同时考虑自己比第二名高几分（权重 </span><code>0.55</code><span>）、比全场平均高几分（</span><code>0.35</code><span>）、绝对分高出 100 分基准多少（</span><code>0.10</code><span>），再加上一点胜率权重（在铁路末盘 R5–R8 还会把胜率权重拉高，强化残局翻盘意识）。领先后继续多拿的每一分都会线性反映在效用里，不会再“领先就躺平”。</span></p>
+<p><span>再往后的几个训练阶段（Stage 4–5），主要是给训练加上了多历史版本对抗的 </span><strong><strong><span>PFSP League 对手池</span></strong></strong><span>、高质量对局策略锚定与防退化约束，以及运河开局多样化调度，把底座训稳。</span></p>
+<hr>
+</section>
+</section>
+<section id="Part-Five">
+
+    <h2>
+    <a href="#Part-Five"><span>Part Five: 复盘抓错与零初始化补丁</span> </a>
+    </h2>
+<p><span>2026.11 底 – 12 月初</span></p>
+<p><span>到了 13.81M 这个参数规模，每次从头练一遍周期太长。近期的研发模式变成了：</span><strong><strong><span>用诊断工具把模型在实战复盘里的典型失误案例抓出来 → 不破坏已有权重，外挂零初始化小模块热启动 → 做定向反事实校准</span></strong></strong><span>。</span></p>
+<ul>
+<li>
+<strong><strong><span>Stage 6（图感知选牌与纯弃牌约束）</span></strong></strong><span>：复盘发现，L3-A 对 20 张城市牌估价不错，但对 5 类产业牌和 2 类万用牌有时估不准——因为它和地图上哪些城市还有空位没直接打通；而且在贷款、研发这种“纯弃牌”步骤里，L3-B 偶尔会越权推翻 L3-A 的留牌排序。于是在 </span><code>CardValuationNet</code><span> 里接了一条带掩码的地图交叉注意力（</span><code>ind_card_graph_*</code><span>），并在纯弃牌阶段对偏移量 </span><span class="math inline">\(\delta\)</span><span> 加上 L2 惩罚。新接上去的投影层权重初始化为全零，加载老 Checkpoint 时输出与改之前</span><strong><strong><span>字节级完全一致</span></strong></strong><span>，热启动无缝接着训。</span>
+</li>
+<li>
+<strong><strong><span>Stage 7 &amp; v3h（防自覆与时序资产校准）</span></strong></strong><span>：在单步决策诊断里又揪出一个典型失误——AI 有时候会在运河或铁路时代，把自己在场上建好、明明能一直躺着吃分的 2 级以上高级厂给</span><strong><strong><span>自拆翻建（Overbuild）</span></strong></strong><span>盖掉了。</span>
+<span>这次甚至连引擎编码（</span><code>STATE_TOKEN_SCHEMA_VERSION = 4</code><span>）都没改，直接在模型内部从原始槽位张量即时派生出两套辅助特征，同样用零初始化残差挂进打分头和价值头：</span>
+<span>1. </span><code>build_slot</code><span>（从 12 维扩到 16 维）：专门算清楚当前建造位是空位、还是即将消亡的运河 1 级厂、还是跨时代存量高级厂，把“自覆后的净两时代 VP 增减”直接摆到台面上。</span>
+<span>2. </span><code>seat_asset_val</code><span>（从 10 维扩到 28 维）：把玩家面板上还剩多少行业板块、已消耗数与在板数差值，以及“存量资产 × 剩余轮次（</span><code>rounds_remaining</code><span>）”的时序紧迫感塞进价值上下文。</span>
+<span>模型权重升级时，热启动器会自动把旧权重矩阵的缺失列补零，保证平稳过渡。随后通过专门写的反事实校准脚本，对这些容易出现价值反转的局面制造“拆 vs 不拆”的平行对照样本，直接对齐 MCTS 的线性 </span><span class="math inline">\(U_{\text{VP}}\)</span><span> 效用差做成对校准。</span>
+</li>
+</ul>
+<hr>
+</section>
+<section id="s-1">
+
+    <h2>
+    <a href="#s-1"><span>演进速查表</span> </a>
+    </h2>
+<table>
+<tr>
+<td><span>代际与时间</span></td>
+<td><span>状态表示</span></td>
+<td><span>动作空间</span></td>
+<td><span>价值与搜索</span></td>
+<td><span>参数规模</span></td>
+</tr>
+<tr>
+<td><span>-</span></td>
+<td><span>-</span></td>
+<td><span>-</span></td>
+<td><span>-</span></td>
+<td><span>-</span></td>
+</tr>
+<tr>
+<td><strong><strong><span>v0 MLP</span></strong></strong><span> (</span><code>2026.08</code><span>)</span></td>
+<td><span>49 槽位 + 39 边平铺池化（含对手真实手牌）</span></td>
+<td><span>1316 固定动作表</span></td>
+<td><span>单标量 </span><code>tanh</code><span> z-score / 常规 ISMCTS</span></td>
+<td><span>~0.55M</span></td>
+</tr>
+<tr>
+<td><strong><strong><span>v1 GNN/FiLM</span></strong></strong><span> (</span><code>2026.08 下旬</code><span>)</span></td>
+<td><span>节点/边 3 轮消息传递</span></td>
+<td><span>变长候选特征（最高 301 维）+ 集合上下文</span></td>
+<td><span>4P Rank + Winner 头</span></td>
+<td><span>~0.6M</span></td>
+</tr>
+<tr>
+<td><strong><strong><span>v1 Transformer</span></strong></strong><span> (</span><code>2026.09</code><span>)</span></td>
+<td><span>102 实体 Token（4 层 Transformer，混有采样手牌）</span></td>
+<td><span>实体索引引用候选</span></td>
+<td><span>4P Value / Winner / AbsVP</span></td>
+<td><span>~2.0M</span></td>
+</tr>
+<tr>
+<td><strong><strong><span>v2 RGT</span></strong></strong><span> (</span><code>2026.11</code><span>)</span></td>
+<td><span>33 图节点 + 39 边（严格无泄露 + 27 维记牌器）</span></td>
+<td><span>232 维固定 Micro-step MDP</span></td>
+<td><span>4P 标量头 + 跨局 </span><code>BatchedGumbelRunner</code><span></span></td>
+<td><span>~7.5M</span></td>
+</tr>
+<tr>
+<td><strong><strong><span>v3-hierarchical</span></strong></strong><span> (</span><code>2026.11 – 12</code><span>)</span></td>
+<td><span>v4 36 图节点 + 12 步历史 + 内部自覆/时序残差</span></td>
+<td><span>L1/L2/L3 分层 + 树内宏折叠弃牌</span></td>
+<td><span>已知分 + 52/76 桶 HL-Gauss + 线性 </span><span class="math inline">\(U_{\text{VP}}\)</span><span></span></td>
+<td><span>~13.88M</span></td>
+</tr>
+</table>
+<p><span>到这里，网络的大框架暂时不打算大改了，后面主要还是看实战复盘里哪里下得蠢，就针对性地打补丁。至于几天之内把对战平台从零搭起来那段经历，等有空再单独写一篇。</span></p>
+</section>
+]]></content>
+</entry>
+
+<entry>
+<title type="text">Harness</title>
+<link href="https://eluvk.github.io/2026/05/21/harness.html" rel="alternate" type="text/html" title="Harness" />
+<published>2026-05-21T00:00:00+00:00</published>
+<updated>2026-05-21T00:00:00+00:00</updated>
+<id>https://eluvk.github.io/2026/05/21/harness</id>
+<author><name>EluvK</name></author>
+<summary type="html"><![CDATA[AI 应用工程经历了很多术语的流行与演化。它们更像是逐层递进的关系，都是在实践中不断吸纳更成熟方法后，对一套工程方法体系的阶段性概括。]]></summary>
+<content type="html" xml:base="https://eluvk.github.io/2026/05/21/harness.html"><![CDATA[
+    <h1>
+    <a href="#Harness"><span>Harness</span> <time datetime="2026-05-21">May 21, 2026</time></a>
+    </h1>
+<p><span>AI 应用工程经历了很多术语的流行与演化。它们更像是逐层递进的关系，都是在实践中不断吸纳更成熟方法后，对一套工程方法体系的阶段性概括。</span></p>
+
+<figure class="code-block mermaid-block">
+
+<pre class="mermaid">graph LR
+    subgraph harness ["&lt;b&gt;Harness Engineering&lt;/b&gt;"]
+        harness-method["系统性约束和治理 &lt;br&gt; 监控 | 纠偏 | 收敛"]
+        subgraph context ["&lt;b&gt;Context Engineering&lt;/b&gt;"]
+            context-method["RAG 提升信息相关性与可验证性 &lt;br&gt;记忆｜工具｜检索｜历史"]
+            subgraph prompt ["&lt;b&gt;Prompt Engineering&lt;/b&gt;"]
+                prompt-method["优化单次调用指令 &lt;br&gt;精准表达意图"]
+            end
+        end
+    end
+
+    prompt-method ~~~ context-method
+
+    classDef no-box fill:none,stroke:none;
+    class harness-method,context-method,prompt-method no-box;
+
+    style harness fill:#f5f5f5,stroke:#616161,stroke-width:2px,rx:60px,ry:60px;
+    style context fill:#e3f2fd,stroke:#1e88e5,stroke-width:2px,rx:50px,ry:50px;
+    style prompt fill:#ede7f6,stroke:#5e35b1,stroke-width:2px,rx:40px,ry:40px;
+</pre>
+</figure>
+<section id="s-1">
+
+    <h2>
+    <a href="#s-1"><span>逐步在解决什么问题</span> </a>
+    </h2>
+<section id="Prompt-Engineering">
+
+    <h3>
+    <a href="#Prompt-Engineering"><span>Prompt Engineering: 表达</span> </a>
+    </h3>
+<p><span>Prompt engineering 关注的是在单次会话中，模型能否专注于你真正要解决的问题。优秀的提示词通过约束输出分布与注意力焦点，在单次对话中提升推理输出的稳定性与专注度。</span></p>
+<p><span>Role-Playing、Chain-of-Thought，还有结构化约束等技术都是在这个层面运作。</span></p>
+</section>
+<section id="Context-Engineering">
+
+    <h3>
+    <a href="#Context-Engineering"><span>Context Engineering: 信息</span> </a>
+    </h3>
+<p><span>Context engineering 则是在此基础上，通过各种方式让模型持续获取充足且完备的信息流。其本质是通过检索、记忆、工具调用等手段，在多轮交互中持续维持模型的注意力在正确的数据特征上，来保证复杂对话中的思维连贯性与推理正确性。</span></p>
+<p><span>Retrieval-Augmented Generation（RAG）、MCP（Model Context Protocol）、Tools 乃至 Skills 都是在这个层面运作。</span></p>
+<p><span>在方法论上，渐进式披露（Progressive Disclosure）是一个核心原则——通过在会话演进中逐步释放信息，避免由于单次输入过载而导致底层概率空间再度耗散，确保模型在每一步都能获得最纯净的上下文来做出高精度推理。</span></p>
+</section>
+<section id="Harness-Engineering">
+
+    <h3>
+    <a href="#Harness-Engineering"><span>Harness Engineering: 控制</span> </a>
+    </h3>
+<p><span>Harness engineering 则是更进一步的宏观层面，关注在整个系统生命周期中，模型行为的可控性与持续正确性。它不再局限于信息流的输入，而是围绕模型构建起一套自动化的“控制脚手架”，通过对模型行为的持续监控、确定性拦截与动态策略调整，尽量将长链条交互中的概率漂移控制在工程安全线以内。目的是确保在整个场景的多次实践下，模型的输出持续收敛于预期的业务目标，而不是在复杂变体中逐渐偏离。</span></p>
+<p><span>Guardrails（安全护栏）、LLM-as-a-Judge（模型即裁判）、静态与动态的评测体系，乃至于自动化的纠偏机制，都是在这个层面运作。</span></p>
+<p><span>在方法论上，闭环反馈控制（Closed-Loop Feedback Control）是其核心原则——通过尽可能早地捕获模型的异常输出并触发纠偏机制，确保模型在复杂变体的全流程交互中，始终收敛于预期的业务终态。</span></p>
+</section>
+</section>
+<section id="Harness-1">
+
+    <h2>
+    <a href="#Harness-1"><span>Harness 的核心组成</span> </a>
+    </h2>
+<p><span>如果说 Agent = Harness + LLM，可以得到 Harness = Agent - LLM。这个公式更偏工程抽象而非严格定义，用来帮助拆解系统边界会更合适。除开大模型外的 Agent 组件，都可以算是 Harness 的范畴。</span></p>
+<p><span>展开来说，Harness 包含以下几个方面，具体需要更侧重哪些方面，取决于实际的应用场景和需求：</span></p>
+<ul>
+<li>
+<span>上下文管理</span>
+</li>
+<li>
+<span>工具系统</span>
+</li>
+<li>
+<span>编排系统</span>
+</li>
+<li>
+<span>状态和记忆</span>
+</li>
+<li>
+<span>评估和观测</span>
+</li>
+<li>
+<span>约束和恢复</span>
+</li>
+</ul>
+<p><strong><strong><span>1. 上下文管理</span></strong></strong><span>包含</span></p>
+<ul>
+<li>
+<span>角色和目标定义：prompt 模版管理</span>
+</li>
+<li>
+<span>信息流管理：中间结果、工具调用结果、检索结果等的管理和组织</span>
+</li>
+<li>
+<span>结构化组织：固定规则、任务列表、运行状态等的组织和管理</span>
+</li>
+<li>
+<span>上下文的维护和更新：上下文压缩（Compaction）、清理上下文，何时重启上下文等。</span>
+</li>
+</ul>
+<p><strong><strong><span>2. 工具系统</span></strong></strong><span>即 MCP、Tool、Skill 等工具系统的管理，不同步骤中需要提供哪些工具，工具调用的结果如何处理并反馈给模型。</span></p>
+<p><strong><strong><span>3. 编排系统</span></strong></strong><span>负责不同步骤的编排和流程控制，确保模型在正确的时间点获取正确的信息和工具调用结果，并且能够根据实际情况调整流程。</span></p>
+<p><span>一次完整任务至少包括以下几个步骤：</span></p>
+
+<figure class="code-block mermaid-block">
+
+<pre class="mermaid">stateDiagram-v2
+    direction LR
+    
+    %% 用普通状态节点代替 choice，可以自由写字
+    state "判断信息" as is_context_ok
+    state "评估结果" as is_result_ok
+    
+    [*] --&gt; [1.理解目标]
+    [1.理解目标] --&gt; is_context_ok
+    
+    state context {
+        is_context_ok --&gt; [2.补全信息]: 需要补全
+        [2.补全信息] --&gt; is_context_ok
+    }
+    is_context_ok --&gt; [3.生成结果] : 上下文完整
+    
+    state result {
+        [3.生成结果] --&gt; [4.评估结果]
+        is_result_ok --&gt; [5.纠偏调整] : 验证不通过
+        [5.纠偏调整] --&gt; [3.生成结果]
+    }
+    
+    [4.评估结果] --&gt; is_result_ok
+    is_result_ok --&gt; [6.任务结果] : 验证通过
+</pre>
+</figure>
+<p><strong><strong><span>4. 状态和记忆</span></strong></strong><span>包含当前任务的状态(plan/step)，会话中间结果和历史信息的管理与存储。</span></p>
+<p><strong><strong><span>5. 评估和观测</span></strong></strong><span>即对大模型输出结果的验证机制，比如静态检查、自动化测试运行结果等机制。</span></p>
+<p><strong><strong><span>6. 约束和恢复</span></strong></strong><span>是针对整个系统可靠性的保障机制，约束模型行为，以及如何恢复异常状态、重试、回滚等。</span></p>
+</section>
+]]></content>
+</entry>
+
+<entry>
+<title type="text">AI Coding</title>
+<link href="https://eluvk.github.io/2026/03/27/ai-coding.html" rel="alternate" type="text/html" title="AI Coding" />
+<published>2026-03-27T00:00:00+00:00</published>
+<updated>2026-03-27T00:00:00+00:00</updated>
+<id>https://eluvk.github.io/2026/03/27/ai-coding</id>
+<author><name>EluvK</name></author>
+<summary type="html"><![CDATA[又遇到了一个好的时机，时隔大半年再次尝试体验了下现在的 vibe coding. 在前后跨度近两周但累计也就十来个小时的开发后，烧掉了半个月的 premium requests 额度，做出来了一个桌游平台 C/S 架构的 demo，虽然功能还十分粗糙，有无数细节待打磨，但是怎么说也是把 《并购》 Acquire 这个游戏的流程走通了，项目开源并部署在了网站 上，欢迎体验。]]></summary>
+<content type="html" xml:base="https://eluvk.github.io/2026/03/27/ai-coding.html"><![CDATA[
+    <h1>
+    <a href="#AI-Coding"><span>AI Coding</span> <time datetime="2026-03-27">Mar 27, 2026</time></a>
+    </h1>
+<p><span>又遇到了一个好的时机，时隔大半年再次尝试体验了下现在的 </span>&lsquo;<span>vibe coding</span>&rsquo;<span>. 在前后跨度近两周但累计也就十来个小时的开发后，烧掉了半个月的 premium requests 额度，做出来了一个桌游平台 C/S 架构的 demo，虽然功能还十分粗糙，有无数细节待打磨，但是怎么说也是把 </span><a href="https://boardgamegeek.com/boardgame/5/acquire"><span>《并购》 Acquire</span></a><span> 这个游戏的流程走通了，</span><a href="https://github.com/EluvK/boardgame"><span>项目开源</span></a><span>并部署在了</span><a href="https://boardgame.508071.xyz"><span>网站</span></a><span> 上，欢迎体验。</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-meta prompt_">$ </span><span class="language-bash"><span class="hl-built_in">cat</span> **/*.{rs,dart} | <span class="hl-built_in">wc</span> -l</span></span>
+<span class="line">    8979</span></code></pre>
+
+</figure>
+<p><span>目前项目的代码量大概是 9000。从结果来看，AI 提效显著；从质量上看，嗯大部分代码细节我没有看过所以无法给出评价；从效率上看，只投入了一些前期规划、大量的 Prompting 和数个小时的调试时间，期间因为等 AI 我甚至同时在开另一个项目的迭代工作流。</span></p>
+<p><span>想着感慨一下总结一点经验作为分享，本来想命名为 Coding with AI, 但是这段经历里我作为主体，并没有做 Coding 这个动作，只做了 Prompting 和调试，以及非常粗略的 Review ，一行代码没“写”，感觉不太贴切，还是称之为 AI Coding 吧，尊重一下劳动者。</span></p>
+<section id="Write-code-that-is-easy-to-be-deleted">
+
+    <h2>
+    <a href="#Write-code-that-is-easy-to-be-deleted"><span>Write code that is easy to be deleted</span> </a>
+    </h2>
+<p><span>一些过往的经验价值里，比如每行代码是很昂贵的，修改要最小化，能不动就不动；每个函数的长度要控制在 x 行，每个文件要控制在 y 行等等。在如今力大砖飞的大模型面前，单文件区区 2000 行的代码根本不是个事，相反，过于细致的拆分会降低同一个 session 里的上下文正确性，又或者要触发多次文件加载，反而降低效率。</span></p>
+<p><span>大模型吐出代码的速度已经远远超过人类的理解和消化速度了，每行代码的价值接近于零，尽可能的写一些独立的、不被其他代码依赖的、容易被删除的代码，能让迭代的效率最大化。而不是过于担心代码的复用性和可维护性，毕竟现在存在的代码很可能下个 session 就被替换掉了。</span></p>
+<p><span>比如在前端的代码里，我注意到大模型给不同但类似的 UI 组件里写了一些重复性极高的子结构，诚然这在理想世界里很不合理，因为按照此前的经验，抽象出一个可复用更公用的组件是更好的做法，但是如果要做这件事，就需要能够确保后续大模型也会正确的去复用这个组件，否则这次抽象很有可能是白费力气的增加未来冗余代码的风险，因为同样的做抽取合并的事情如果还发生多次，就会出现多份看似相似但又不完全相同的组件，反而在指数增加实际维护成本。而保持在组件内部，它永远不会被其他组件依赖，随时可以被重写或者删除，反而是更好的选择了。</span></p>
+<p><span>在探索出能让大模型稳定输出去复用了已有功能的工程方式之前，保持代码的独立性和可删除性是更好的选择了。</span></p>
+</section>
+<section id="Read-the-summary-not-the-code">
+
+    <h2>
+    <a href="#Read-the-summary-not-the-code"><span>Read the summary, not the code</span> </a>
+    </h2>
+<p><span>我在尝试让大模型在每次写完代码以后，再输出/维护一份文档，来总结当前的进度和坑，因为它们真的很容易事情只做一半然后问你是否还要xxx，（omg，经常感觉自己就像个被 AI 牵着鼻子走的傀儡一样，甚至这句也是 AI 补全出来的）。所以一个多轮对话的 session 快结束的时候，输出一份总结性文档，作为起点交接给下一个 session ，也是方便人类在第二天打开这个窗口还能回忆起你打算干什么。</span></p>
+<p><span>又或者先去和 Gemini 讨论一下设计思路，多轮交互之后对好方案细节后再让它写一份初稿作为 prompt 的输入，比直接写几行其实过于粗糙的提示词的效果好很多。</span></p>
+</section>
+<section id="Know-what-you-want-and-know-how-to-achieve-it">
+
+    <h2>
+    <a href="#Know-what-you-want-and-know-how-to-achieve-it"><span>Know what you want, and know how to achieve it</span> </a>
+    </h2>
+<p><span>确实，在真的动手做这件事之前，我就知道自己可以做到，去年已经写过了一个类似的</span><a href="../../../2025/08/13/try-mobile-development.html#planetx"><span>桌游</span></a><span>。以至于被吐槽，怎么总是做这种“无聊”的项目，感觉不太有挑战性。</span></p>
+<p><span>但是很明显目前的通用 AI 的智能程度也没有强大到你只需要说一句“帮我做个xxx桌游的在线版本”，就能得到一个完整的、可玩的、</span><del><span>没有任何 bug</span></del><span> 的桌游了。虽然我确实很想见识下不计成本的让 🦞 去尽情的烧token来试试结果，看个乐子。</span></p>
+<p><span>所以我初始就给自己定了一个额外的目标，让这个项目吃掉原来的项目且未来能够快速横向拓展其他桌游，继续把这件事追加一个项目重构的安排强行增加意义感，roadmap 直接写进了第一个 plan.md 里，基础框架 -&gt; 迁移之前的桌游 -&gt; 新增这个桌游。（虽然这个这个目标在执行的时候被我先跳过了第二步，结果来看不然这个月 token 不够用了）</span></p>
+<p><span>基础框架反而是最费人力时间的部分，因为这里没有想清楚就开始做的话，大概率会出现一堆无用的文件和函数，功能和设计都不合理，而这个第一块地基就烂了的话，后面只能是 Garbage in, Garbage out 了。</span></p>
+<p><span>大模型输出太快了真的很容易让人放弃思考，想清楚自己想要什么，去引导这个高效率的工具帮你实现，愿不在数据洪流中迷失，共勉。</span></p>
+</section>
+]]></content>
+</entry>
+
+<entry>
+<title type="text">[Translation] The Second Great Error Model Convergence</title>
+<link href="https://eluvk.github.io/2026/01/23/the-second-greate-error-model-convergence.html" rel="alternate" type="text/html" title="[Translation] The Second Great Error Model Convergence" />
+<published>2026-01-23T00:00:00+00:00</published>
+<updated>2026-01-23T00:00:00+00:00</updated>
+<id>https://eluvk.github.io/2026/01/23/the-second-greate-error-model-convergence</id>
+<author><name>EluvK</name></author>
+<summary type="html"><![CDATA[编程语言错误处理模型的第二次大趋同]]></summary>
+<content type="html" xml:base="https://eluvk.github.io/2026/01/23/the-second-greate-error-model-convergence.html"><![CDATA[
+    <h1>
+    <a href="#Translation-The-Second-Great-Error-Model-Convergence"><span>[Translation] The Second Great Error Model Convergence</span> <time datetime="2026-01-23">Jan 23, 2026</time></a>
+    </h1>
+<p><span>编程语言错误处理模型的第二次大趋同</span></p>
+<p><span>译注：之前正好尝试在 dart/flutter 里不试用 try catch，而是手动实现一套 Result 类型来处理错误，尝试过还看了一圈社区项目最后还是放弃了这个想法。妥协于语言天然支持的错误处理模型更好用，去适应生态。</span>
+<span>看了这篇文章，意识了 dart 这种处于代际之间诞生的语言，确实容易在异常和 Result 类型之间产生纠结。</span>
+<span>原文链接 </span><a href="https://matklad.github.io/2025/12/29/second-error-model-convergence.html"><span>The Second Great Error Model Convergence</span></a><span>，全文如下：</span></p>
+<p><span>I feel like this has been said before, more than once, but I want to take a moment to note that most modern languages converged to the error management approach described in Joe Duffy</span>&rsquo;<span>s </span><strong><a href="https://joeduffyblog.com/2016/02/07/the-error-model/#recoverable-errors-type-directed-exceptions"><span>The Error Model</span></a></strong><span>, which is a generational shift from the previous consensus on exception handling.</span></p>
+<p><span>我觉得这个观点已经被提过不止一次了，但我还是想花点时间指出：大多数现代编程语言在错误管理方法上，都已经趋向于 Joe Duffy 在《错误模型》（</span><strong><span>The Error Model</span></strong><span>）中所描述的方案。这标志着编程语言界在错误处理共识上，发生了一次代际更替。</span></p>
+<p><span>C++, JavaScript, Python, Java, C# all have roughly equivalent </span><code>throw</code><span>, </span><code>catch</code><span>, </span><code>finally</code><span> constructs with roughly similar runtime semantics and typing rules. Even functional languages like Haskell, OCaml, and Scala feature exceptions prominently in their grammar, even if their usage is frowned upon by parts of the community.</span></p>
+<p><span>C++、JavaScript、Python、Java 和 C# 都拥有大致相同的 </span><code>throw</code><span>、</span><code>catch</code><span>、</span><code>finally</code><span> 结构，其运行时语义和类型规则也基本相似。甚至像 Haskell、OCaml 和 Scala 这样的函数式语言，也在语法中给予了“异常”突出的地位，尽管社区的一部分人并不推崇这种做法。</span></p>
+<p><span>But the same can be said about Go, Rust, Swift, and Zig! Their error handling is similar to each other, and quite distinct from the previous bunch, with Kotlin and Dart being notable, ahem, exceptions. Here are some commonalities of modern error handling:</span></p>
+<p><span>但同样的情况也出现在了 Go、Rust、Swift 和 Zig 身上！它们的错误处理方式彼此相似，却与前述的那一派语言截然不同（当然，Kotlin 和 Dart 是比较明显的……呃，例外）。以下是现代错误处理方式的一些共同点：</span></p>
+<p><strong><span>First</span></strong><span>, and most notably, functions that can fail are annotated at the call side. While the old way looked like this:</span></p>
+<p><strong><strong><span>第一点，也是最显著的一点：可能失败的函数在调用处必须进行标注。</span></strong></strong><span> 过去的方式是这样的：</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-type">Widget</span> <span class="hl-variable">widget</span> <span class="hl-operator">=</span> make_widget();</span></code></pre>
+
+</figure>
+<p><span>the new way is</span></p>
+<p><span>而现在的方式变成了这样：</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-keyword">let</span> <span class="hl-variable">widget</span> = <span class="hl-title function_ invoke__">make_widget</span>()?;</span></code></pre>
+
+</figure>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-keyword">const</span> widget = <span class="hl-keyword">try</span> make_widget();</span></code></pre>
+
+</figure>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-keyword">let</span> widget <span class="hl-operator">=</span> <span class="hl-keyword">try</span> makeWidget()</span></code></pre>
+
+</figure>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line">widget, err := makeWidget()</span>
+<span class="line"><span class="hl-keyword">if</span> err != <span class="hl-literal">nil</span> {</span>
+<span class="line">    <span class="hl-keyword">return</span> err</span>
+<span class="line">}</span></code></pre>
+
+</figure>
+<p><span>There</span>&rsquo;<span>s a syntactic marker alerting the reader that a particular operation is fallible, though the verbosity of the marker varies. For the writer, the marker ensures that changing the function contract from infallible to fallible (or vice versa) requires changing not only the function definition itself, but the entire call chain. On the other hand, adding a new error condition to a set of possible errors of a fallible function generally </span><strong><span>doesn</span>&rsquo;<span>t</span></strong><span> require reconsidering rethrowing call-sites.</span></p>
+<p><span>虽然标注的繁简程度各异，但都存在某种语法标记来提醒读者：该特定操作是可能出错的。对于开发者来说，这种标记确保了如果将函数从“永不失败”改为“可能失败”（反之亦然），不仅需要修改函数定义，还必须修改整个调用链。另一方面，为一个本就会失败的函数增加一种新的错误类型，通常并不需要重新审视那些负责“转发错误”的调用处是否要调整代码。</span></p>
+<p><strong><span>Second</span></strong><span>, there</span>&rsquo;<span>s a separate, distinct mechanism that is invoked in case of a detectable bug. In Java, index out of bounds or null pointer dereference (examples of programming errors) use the same language machinery as operational errors. Rust, Go, Swift, and Zig use a separate panic path.</span></p>
+<p><strong><strong><span>第二点，对于可检测到的 Bug，拥有一套独立且不同的处理机制。</span></strong></strong><span> 在 Java 中，数组越界或空指针解引用（这些属于编程错误）与业务逻辑错误使用的是同一套语言机制。而 Rust、Go、Swift 和 Zig 则使用了独立的 Panic 路径。</span></p>
+<p><span>In Go and Rust, panics unwind the stack, and they are recoverable via a library function. In Swift and Zig, panic aborts the entire process. Operational error of a lower layer can be classified as a programming error by the layer above, so there</span>&rsquo;<span>s generally a mechanism to escalate an erroneous result value to a panic. But the opposite is more important: a function which does only </span>&ldquo;<span>ordinary</span>&rdquo;<span> computations </span><strong><span>can</span></strong><span> be buggy, and </span><strong><span>can</span></strong><span> fail, but such failures are considered </span><strong><span>catastrophic</span></strong><span> and are invisible in the type system, and sufficiently transparent at runtime.</span></p>
+<p><span>在 Go 和 Rust 中，Panic 会引起调用栈回溯（Unwind），并且可以通过库函数进行恢复。在 Swift 和 Zig 中，Panic 会直接终止整个进程。底层产生的业务错误可以被上层定义为编程错误，因此通常存在一种机制将“错误结果值”升级为 Panic。但反过来的一点更为重要：一个只进行“常规”计算的函数也可能存在 Bug 并导致失败，但此类失败被视为“灾难性”的，它们在类型系统中是不可见的，在运行时则表现得足够透明（直接崩溃而非被隐式捕获）。</span></p>
+<p><strong><span>Third</span></strong><span>, results of fallible computation are first-class values, as in Rust</span>&rsquo;<span>s </span><code>Result&lt;T, E&gt;</code><span>. There</span>&rsquo;<span>s generally little type system machinery dedicated exclusively to errors and </span><code>try</code><span> expressions are just a little more than syntax sugar for that little Go spell. This isn</span>&rsquo;<span>t true for Swift, which does treat errors specially. For example, the generic </span><a href="https://www.google.com/search?q=%5Bhttps://developer.apple.com/documentation/swift/sequence/map%5D(https://developer.apple.com/documentation/swift/sequence/map)(_:)"><code>map</code></a><span> function has to explicitly care about errors, and hard-codes the decision to bail early:</span></p>
+<p><strong><strong><span>第三点，可能失败的计算结果是一等公民（First-class values），</span></strong></strong><span> 比如 Rust 中的 </span><code>Result&lt;T, E&gt;</code><span>。通常情况下，类型系统中专门用于错误的机制并不多，</span><code>try</code><span> 表达式往往只是针对那段 Go 语言式模板代码的语法糖。不过 Swift 是个例外，它确实对错误进行了特殊处理。例如，泛型的 </span><code>map</code><span> 函数必须显式处理错误，并硬编码了“一旦出错立即退出”的逻辑：</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-keyword">func</span> <span class="hl-title function_">map</span>&lt;<span class="hl-type">T</span>, <span class="hl-type">E</span>&gt;(</span>
+<span class="line">    <span class="hl-keyword">_</span> <span class="hl-params">transform</span>: (<span class="hl-keyword">Self</span>.<span class="hl-type">Element</span>) <span class="hl-keyword">throws</span>(<span class="hl-type">E</span>) -&gt; <span class="hl-type">T</span></span>
+<span class="line">) <span class="hl-keyword">throws</span>(<span class="hl-type">E</span>) -&gt; [<span class="hl-type">T</span>] <span class="hl-keyword">where</span> <span class="hl-type">E</span> : <span class="hl-type">Error</span></span></code></pre>
+
+</figure>
+<p><span>Swift does provide </span><a href="https://developer.apple.com/documentation/swift/result"><span>first-classifier type</span></a><span> for errors.</span></p>
+<p><span>不过，Swift 确实也为错误提供了</span><a href="https://developer.apple.com/documentation/swift/result"><span>一等公民类型</span></a><span>。</span></p>
+<p><span>Should you want to handle an exception, rather than propagate it, the handling is localized to a single throwing expression to deal with a single specific errors, rather than with any error from a block of statements:</span></p>
+<p><span>如果你想处理异常而不是传递它，处理逻辑通常局限在单个可能抛出异常的表达式上，针对某个具体的错误进行处理，而不是去捕获一整块语句中可能出现的任何错误：</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-keyword">let</span> <span class="hl-variable">widget</span> = <span class="hl-keyword">match</span> <span class="hl-title function_ invoke__">make_widget</span>() {</span>
+<span class="line">    <span class="hl-title function_ invoke__">Ok</span>(it) =&gt; it,</span>
+<span class="line">    <span class="hl-title function_ invoke__">Err</span>(WidgetError::NotFound) =&gt; <span class="hl-title function_ invoke__">default_widget</span>(),</span>
+<span class="line">};</span></code></pre>
+
+</figure>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line">let widget = make_widget() <span class="hl-keyword">catch</span> <span class="hl-operator">|</span>err<span class="hl-operator">|</span> <span class="hl-keyword">switch</span> (err) {</span>
+<span class="line">    <span class="hl-keyword">error</span>.NotFound =&gt; default_widget(),</span>
+<span class="line">};</span></code></pre>
+
+</figure>
+<p><span>Swift again sticks to more traditional try catch, but, interestingly, Kotlin does have </span><code>try</code><span> expressions.</span></p>
+<p><span>Swift 在这一点上再次回归了较传统的 try-catch，但有趣的是，Kotlin 确实支持 </span><code>try</code><span> 表达式。</span></p>
+<hr>
+<p><span>The largest remaining variance is in what the error value looks like. This still feels like a research area. This is a hard problem due to a fundamental tension:</span></p>
+<p><span>目前剩下的最大差异在于“错误值”的具体形态。这看起来仍处于探索阶段。这是一个难题，源于一种根本性的张力：</span></p>
+<ul>
+<li>
+<span>On the one hand, at lower-levels you want to exhaustively enumerate errors to make sure that:</span>
+<ul>
+<li>
+<span>internal error handling logic is complete and doesn</span>&rsquo;<span>t miss a case,</span>
+</li>
+<li>
+<span>public API doesn</span>&rsquo;<span>t leak any extra surprise error conditions.</span>
+</li>
+</ul>
+</li>
+<li>
+<span>On the other hand, at higher-levels, you want to string together widely different functionality from many separate subsystems without worrying about specific errors, other than:</span>
+<ul>
+<li>
+<span>separating fallible functions from infallible,</span>
+</li>
+<li>
+<span>ensuring that there is some top-level handler to show a 500 error or an equivalent.</span>
+</li>
+</ul>
+</li>
+<li>
+<span>一方面，在底层逻辑中，你希望穷举所有错误，以确保：</span>
+<ul>
+<li>
+<span>内部错误处理逻辑是完备的，没有遗漏任何情况；</span>
+</li>
+<li>
+<span>公开 API 不会泄露任何意料之外的错误状态。</span>
+</li>
+</ul>
+</li>
+<li>
+<span>另一方面，在高层逻辑中，你希望将来自多个独立子系统的、功能迥异的部分串联在一起，而不需要关心具体的错误细节，除了：</span>
+<ul>
+<li>
+<span>区分可能失败的函数和永不失败的函数；</span>
+</li>
+<li>
+<span>确保存在某种顶层处理程序来显示 500 错误或类似的反馈。</span>
+</li>
+</ul>
+</li>
+</ul>
+<p><span>The two extremes are well understood. For exhaustiveness, nothing beats sum types (</span><code>enum</code><span>s in Rust). This I think is one of the key pieces which explains why the pendulum seemingly swung back on checked exceptions.</span></p>
+<p><span>这两个极端已经得到了很好的解决。为了实现完备性，没有什么比“和类型”（Sum types，如 Rust 中的 </span><code>enum</code><span>）更有效了。我认为这是解释为什么“钟摆”似乎又荡回“受检异常（Checked Exceptions）”的关键原因之一。</span></p>
+<p><span>In Java, a method can throw one of the several exceptions:</span></p>
+<p><span>在 Java 中，一个方法可以抛出几种异常：</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-keyword">void</span> <span class="hl-title function_">f</span><span class="hl-params">()</span> <span class="hl-keyword">throws</span> FooException, BarException;</span></code></pre>
+
+</figure>
+<p><span>Critically, you </span><strong><span>can</span>&rsquo;<span>t</span></strong><span> abstract over this pair. The call chain has to either repeat the two cases, or type-erase them into a superclass, losing information. The former has a nasty side-effect that the entire chain needs updating if a third variant is added. Java-style checked exceptions are sensitive to </span>&ldquo;<span>N to N + 1</span>&rdquo;<span> transitions. Modern value-oriented error management is only sensitive to </span>&ldquo;<span>0 to 1</span>&rdquo;<span> transition.</span></p>
+<p><span>关键在于，你无法对这一对异常进行抽象。调用链要么必须重复这两个案例，要么将它们类型擦除（Type-erase）为一个父类，从而丢失信息。前者的副作用很糟糕：如果增加第三种异常，整个调用链都需要更新。Java 式的受检异常对“从 N 到 N+1”的变化非常敏感；现代基于值的错误管理只对‘从无到有’（即函数</span><strong><strong><span>是否</span></strong></strong><span>会失败）的变化敏感。</span></p>
+<p><span>Still, if I am back to writing Java at any point, I</span>&rsquo;<span>d be </span><strong><span>very</span></strong><span> tempted to standardize on coarse-grained </span><code>throws Exception</code><span> signature for all throwing methods. This is exactly the </span><strong><span>second</span></strong><span> well understood extreme: there</span>&rsquo;<span>s a type-erased universal error type, and the </span>&ldquo;<span>throwableness</span>&rdquo;<span> of a function contains one bit of information. We only care </span><strong><span>if</span></strong><span> the function can throw, and the error itself can be whatever. You still can downcast dynamic error value handle specific conditions, but the downcasting is not checked by the compiler. That is, downcasting is </span>&ldquo;<span>save</span>&rdquo;<span> and nothing will panic in the error handling mechanism itself, but you</span>&rsquo;<span>ll never be sure if the errors you are handling can actually arise, and whether some errors </span><strong><span>should</span></strong><span> be handled, but aren</span>&rsquo;<span>t.</span></p>
+<p><span>尽管如此，如果我以后还要写 Java，我会非常想为所有可能抛出异常的方法统一使用粗粒度的 </span><code>throws Exception</code><span> 签名。这正是第二个已经被摸透的极端：存在一种被类型擦除的通用错误类型，函数的“可抛出性”只包含 1 比特的信息——我们只关心这个函数“是否”会抛出异常，至于错误本身是什么并不重要。你仍然可以通过向下转型（Downcast）动态错误值来处理特定情况，但这种转型不受编译器检查。也就是说，转型过程本身是“安全”的，错误处理机制不会引发 Panic，但你永远无法确定你正在处理的错误是否真的会出现，或者某些本该处理的错误是否被遗漏了。</span></p>
+<p><span>Go and Swift provide first-class universal errors, like Midori. Starting with Swift 4, you can also narrow the type down. Rust doesn</span>&rsquo;<span>t really have super strong conventions about the errors, but it started with mostly enums, and then </span><code>failure</code><span> and </span><code>anyhow</code><span> shone spotlight on the universal error type.</span></p>
+<p><span>Go 和 Swift 提供了一等公民级别的通用错误类型，就像 Midori 项目一样。从 Swift 4 开始，你还可以缩小类型的范围。Rust 在错误约定上并不是特别强势，它最初主要使用枚举，后来 </span><code>failure</code><span> 和 </span><code>anyhow</code><span> 等库让通用错误类型受到了关注。</span></p>
+<p><span>But overall, it feels like </span>&ldquo;<span>midpoint</span>&rdquo;<span> error handling is poorly served by either extreme. In larger applications, you sorta care about error kinds, and there are usually a few place where it is pretty important to be exhaustive in your handling, but threading necessary types to those few places infects the rest of the codebases, and ultimately leads to </span>&ldquo;<span>a bag of everything</span>&rdquo;<span> error types with many </span>&ldquo;<span>dead</span>&rdquo;<span> variants.</span></p>
+<p><span>但总的来说，对于‘中等复杂度’的错误处理场景，这两个极端方案都显得有些力不从心。在大型应用中，你或多或少会关心错误的种类，通常有那么几个地方，完备的处理逻辑非常重要。然而，为了将必要的类型传递到这几个地方，往往会污染整个代码库，最终导致产生一个包含所有可能性的“全家桶”错误类型，其中充斥着许多“死代码”变体。</span></p>
+<p><span>Zig makes an interesting choice of assuming mostly closed-world compilation model, and relying on cross-function inference to learn who can throw what.</span></p>
+<p><span>Zig 做出了一个有趣的抉择：它主要假设一种“闭合世界”的编译模型，并依赖跨函数推导（自动错误集推导）来了解哪个函数可能抛出什么错误。</span></p>
+<hr>
+<p><span>What I find the most fascinating about the story is the generational aspect. There really was a strong consensus about exceptions, and then </span><a href="https://www.artima.com/articles/the-trouble-with-checked-exceptions"><span>an agreement that checked exceptions are a failure</span></a><span>, and now, suddenly, we are back to </span>&ldquo;<span>checked exceptions</span>&rdquo;<span> with a twist, in the form of </span>&ldquo;<span>errors are values</span>&rdquo;<span> philosophy. What happened between the lull of the naughts and the past decade industrial PLT renaissance?</span></p>
+<p><span>在这个故事中，最令我着迷的是其代际特征。曾经，人们对“异常”有着强大的共识；随后，大家又一致认为“受检异常是一个失败的设计”；而现在，突然之间，我们又以“错误即值”的哲学形式，回到了“受检异常”的道路上，只是多了一点新花样。在 21 世纪初的沉寂期与过去十年间工业级编程语言理论（PLT）的复兴之间，究竟发生了什么？</span></p>
+<section id="Midori">
+
+    <h2>
+    <a href="#Midori"><span>译注：关于 Midori</span> </a>
+    </h2>
+<p><a href="https://en.wikipedia.org/wiki/Midori_(operating_system%29"><span>Midori</span></a><span> 是微软在 2008 年开始研发的一个实验性操作系统项目，旨在探索基于托管代码和现代编程语言的操作系统设计。Midori 的设计理念强调安全性、可靠性和高效性，采用了许多创新的技术和概念，包括一种独特的错误处理模型。</span></p>
+<p><span>虽然 Midori 最终没有成为商业产品，但它沉淀出的技术思想直接影响了后来的 C#、Rust、Swift 和 Zig。</span></p>
+<p><strong><strong><span>Joe Duffy 在 Midori 中确立的核心原则：</span></strong></strong></p>
+<ol>
+<li>
+<p><strong><strong><span>区分“编程错误”与“运行错误”：</span></strong></strong><span> 这是 Midori 最伟大的贡献之一。</span>
+<span>* </span><strong><strong><span>编程错误（Bugs）：</span></strong></strong><span> 如数组越界、空指针。这些是逻辑错误，应该通过 </span><strong><strong><span>Panic/Abandonment</span></strong></strong><span> 让程序立即崩溃，而不是尝试捕获它。</span>
+<span>* </span><strong><strong><span>可恢复错误（Recoverable Errors）：</span></strong></strong><span> 如网络连接失败、文件未找到。这些是正常的业务逻辑，必须在类型系统中显式表现出来。</span></p>
+</li>
+<li>
+<p><strong><strong><span>性能必须等同于返回整数：</span></strong></strong><span> 传统的异常机制（抛出、堆栈回溯）太慢。Midori 提出错误处理应该像返回一个整数或指针一样高效，这也是为什么现代语言倾向于使用 </span><code>Result&lt;T, E&gt;</code><span> 这种基于值的模型。</span></p>
+</li>
+<li>
+<p><strong><strong><span>强迫显式性：</span></strong></strong><span> 在 Midori 语言中，任何可能抛出异常的函数调用都必须标记 </span><code>try</code><span> 或 </span><code>?</code><span>。这种做法被后来的 Rust 和 Zig 完美继承，终结了 Java 式“隐式异常”带来的不确定性。</span></p>
+</li>
+</ol>
+</section>
+]]></content>
+</entry>
+
+<entry>
+<title type="text">git move files to new repo with history</title>
+<link href="https://eluvk.github.io/2026/01/19/git-subtree.html" rel="alternate" type="text/html" title="git move files to new repo with history" />
+<published>2026-01-19T00:00:00+00:00</published>
+<updated>2026-01-19T00:00:00+00:00</updated>
+<id>https://eluvk.github.io/2026/01/19/git-subtree</id>
+<author><name>EluvK</name></author>
+<summary type="html"><![CDATA[使用 git subtree 拆分文件到新仓库并保留文件历史修改记录：]]></summary>
+<content type="html" xml:base="https://eluvk.github.io/2026/01/19/git-subtree.html"><![CDATA[
+    <h1>
+    <a href="#git-move-files-to-new-repo-with-history"><span>git move files to new repo with history</span> <time datetime="2026-01-19">Jan 19, 2026</time></a>
+    </h1>
+<p><span>使用 git subtree 拆分文件到新仓库并保留文件历史修改记录：</span></p>
+<p><span>假设你需要对现存的大仓库 A 进行功能拆分，把其中的某一个模块代码完全迁移出来单独维护，但是同时你又想要保留这些文件的历史修改记录：操作方式如下：</span></p>
+<p><span>比如需要从 A 仓库里抽出 sub 模块的所有代码单独用新仓库维护：</span></p>
+<p><span>1.首先进入到 A 仓库，通过这个 subtree 命令把 src/sub 目录下的代码提取出来，生成一个新的分支 drain_sub：</span></p>
+<p><code>git subtree split --prefix=src/sub -b drain_sub</code></p>
+<p><span>这个过程会比较慢，因为需要遍历整个提交历史，1000+的commit，把和 src/sub 目录相关的提交都提取出来，建立了一个新的子树分支，里面只包含 src/sub 目录下的代码和相关的提交记录。</span></p>
+<p><span>耗时7min运行完成后，可以通过以下命令看出来这个分支有200多个提交</span></p>
+<p><code>git log drain_sub --oneline | wc -l</code></p>
+<p><span>2.切换目录去在新仓库里：</span></p>
+<p><span>把这个抽出来的分支当作一个远程分支拉取进来，因为没有任何共同历史，所以需要加上 </span><code>--allow-unrelated-histories</code><span> 参数：</span></p>
+<p><code>git pull ../A drain_sub --allow-unrelated-histories</code></p>
+<p><span>你就得到了一个包含所有提交历史的sub merge结果分支。</span></p>
+<p><span>3.但是这些文件大概率还不在你需要它们在的位置上，需要把它们移动到 sub/src 目录下，用 git mv 移动一下单独再提交一个提交来尽可能让git维持文件历史：</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-built_in">mkdir</span> -p sub/src</span>
+<span class="line"></span>
+<span class="line"><span class="hl-comment"># 记得过滤掉不相关的文件，只移动需要的</span></span>
+<span class="line">find . -maxdepth 1 ! -name <span class="hl-string">&#x27;sub&#x27;</span> ! -name <span class="hl-string">&#x27;.git&#x27;</span> ! -name <span class="hl-string">&#x27;.&#x27;</span> ! -name <span class="hl-string">&#x27;README.md&#x27;</span> -<span class="hl-built_in">exec</span> git <span class="hl-built_in">mv</span> {} ./sub/src/ \;</span>
+<span class="line">git commit -m <span class="hl-string">&quot;Move sub files to sub/src directory&quot;</span></span></code></pre>
+
+</figure>
+<section id="s-1">
+
+    <h2>
+    <a href="#s-1"><span>参考</span> </a>
+    </h2>
+<p><span>体会到了 git 分布式的真正含义，其它非同源仓库的分支也可以视作远程仓库来进行代码的合并和迁移，这是之前没有意识到的。</span></p>
+<p><span>如果直接把这个“拆分 git ”的问题抛给AI，得到的大概率是包含 git filter-branch / git filter-repo 的方案，猜测是因为吃了这篇 </span><a href="https://kokkonisd.github.io/2021/06/23/import-git-history"><span>blog</span></a><span> 生成的：</span>
+<span>然而这两个需要三方工具又或是已废弃，不如上述的 subtree 方式简单易行。所以在先行简单搜索后，指定 AI 用 subtree 的方式来完成这个任务，就得到了上述的步骤。</span></p>
+<p><span>当然，保留三方工具可能性能更好的一点可能，因为我实际感受下来，subtree 执行的速度方式很像是用基础来逐个命令来遍历所有历史，过滤掉不相关的文件，生成的新分支，整个过程和你写了一个三方脚本来一个个 git commit reset/amend/commit 这样一样，并没有什么更内部/高效的实现。</span></p>
+</section>
+]]></content>
+</entry>
+
+<entry>
+<title type="text">Optimize zsh startup time</title>
+<link href="https://eluvk.github.io/2025/11/18/opt-zsh-startup-time.html" rel="alternate" type="text/html" title="Optimize zsh startup time" />
+<published>2025-11-18T00:00:00+00:00</published>
+<updated>2025-11-18T00:00:00+00:00</updated>
+<id>https://eluvk.github.io/2025/11/18/opt-zsh-startup-time</id>
+<author><name>EluvK</name></author>
+<summary type="html"><![CDATA[最近发现zsh启动越来越慢，最终定位到一个很奇妙的原因。]]></summary>
+<content type="html" xml:base="https://eluvk.github.io/2025/11/18/opt-zsh-startup-time.html"><![CDATA[
+    <h1>
+    <a href="#Optimize-zsh-startup-time"><span>Optimize zsh startup time</span> <time datetime="2025-11-18">Nov 18, 2025</time></a>
+    </h1>
+<p><span>最近发现zsh启动越来越慢，最终定位到一个很奇妙的原因。</span></p>
+<p><span>TLDR: fpath 更新导致 zsh 会重做 compinit 的缓存，从而拖慢启动速度。</span></p>
+<p><span>因为一些原因，最近在频繁修改一些环境变量，每次在文件里修改完我习惯是在当前终端执行 </span><code>source ~/.zshrc</code><span> 来加载最新的配置而不是重新打开一个终端。然鹅这个过程会再次加载 zsh 的所有插件到 fpath 变量中，导致 fpath 里出现了重复的路径。而每次 fpath 变化，zsh 都会认为需要重新生成 compinit 的缓存文件，而你下一次打开一个新的终端时，fpath又恢复正常（也变化了），zsh 就又会重新执行 compinit 的过程。</span></p>
+<p><span>quote from Mr.GPT</span></p>
+
+<figure class="blockquote">
+<blockquote><p><span>🚨 你的 fpath 被重复注入了同样的目录 4 次以上 </span>&hellip;</p>
+</blockquote>
+
+</figure>
+<p><span>解决方法也很简单，就是在加载插件前，先用 </span><code>typeset -U fpath</code><span> 来去重 fpath 变量即可。</span></p>
+<p><span>最终的 ~/.zshrc 相关部分内容如下，展示启动时间耗时的命令 </span><code>zmodload zsh/zprof</code><span> / </span><code>zprof</code><span> 取消注释就可以看到启动时每个步骤的耗时。</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-comment"># --- file start</span></span>
+<span class="line"><span class="hl-comment"># perf start</span></span>
+<span class="line"><span class="hl-comment"># zmodload zsh/zprof</span></span>
+<span class="line"></span>
+<span class="line"><span class="hl-comment"># Disable compinit security check &amp;&amp; disable auto update</span></span>
+<span class="line">ZSH_DISABLE_COMPFIX=<span class="hl-string">&quot;true&quot;</span></span>
+<span class="line">DISABLE_AUTO_UPDATE=<span class="hl-string">&quot;true&quot;</span></span>
+<span class="line"></span>
+<span class="line"><span class="hl-comment"># ....everything else...</span></span>
+<span class="line"></span>
+<span class="line"><span class="hl-built_in">typeset</span> -U fpath</span>
+<span class="line"></span>
+<span class="line">plugins=(git virtualenv zsh-autosuggestions zsh-syntax-highlighting)</span>
+<span class="line"></span>
+<span class="line"><span class="hl-built_in">source</span> <span class="hl-variable">$ZSH</span>/oh-my-zsh.sh</span>
+<span class="line"></span>
+<span class="line"><span class="hl-comment"># perf end</span></span>
+<span class="line"><span class="hl-comment"># zprof</span></span></code></pre>
+
+</figure>
+<p><span>注：compinit 缓存文件在 </span><code>~/.zcompdump*</code><span>，可以手动删除它来强制 zsh 重新生成缓存文件。</span></p>
+]]></content>
+</entry>
+
+<entry>
+<title type="text">Try Mobile Development</title>
+<link href="https://eluvk.github.io/2025/08/13/try-mobile-development.html" rel="alternate" type="text/html" title="Try Mobile Development" />
+<published>2025-08-13T00:00:00+00:00</published>
+<updated>2025-08-13T00:00:00+00:00</updated>
+<id>https://eluvk.github.io/2025/08/13/try-mobile-development</id>
+<author><name>EluvK</name></author>
+<summary type="html"><![CDATA[一段业余尝试移动开发的经历。]]></summary>
+<content type="html" xml:base="https://eluvk.github.io/2025/08/13/try-mobile-development.html"><![CDATA[
+    <h1>
+    <a href="#Try-Mobile-Development"><span>Try Mobile Development</span> <time datetime="2025-08-13">Aug 13, 2025</time></a>
+    </h1>
+<p><span>一段业余尝试移动开发的经历。</span></p>
+<p><span>大概是24年8月，也就是去年的这个时候，为了对抗目标缺失感（goalless），强迫自己去学点什么。从点开一个有点印度口音老哥的 Flutter 入门视频一个个拖进度条看完，到动手做出了几个简单的 APP, 再到今年5月后基本没有再投入精力，历时大半年的时间。最近经常在回想这些事情，干脆总结一下，可能会比较乱想到哪里写到哪里。</span></p>
+<section id="s-1">
+
+    <h2>
+    <a href="#s-1"><span>项目概要</span> </a>
+    </h2>
+<p><span>按时间顺序。</span></p>
+<section id="AI-Client-Yaaa-Yet-Another-AI-Assistant">
+
+    <h3>
+    <a href="#AI-Client-Yaaa-Yet-Another-AI-Assistant"><span>AI Client - </span><a href="https://github.com/EluvK/yaaa"><span>Yaaa(Yet Another AI Assistant)</span></a> </a>
+    </h3>
+<p><span>第一个做的是一个 Chat Client APP, 封装 API 调用各大模型，能够调 prompt，本地保存数据。其实这个想法在 23 年初就冒出来了过，当时也没有任何移动开发经验，在疫情放开后的短暂 gap 期间尝试了一下 iced / dioxus 这样的 Rust GUI 框架，还是太年轻，这些框架太不成熟，再加上我还是菜鸟，不说 markdown 编辑器了，连一个能用的多行输入框都很难搓出来，最后又上班了就不了了之。</span></p>
+<p><span>当年关注到一个开源的 ChatBox 项目后面也是大火。但是开源社区运营了一段时间开始实际闭源 + 卖付费订阅了，诱惑很大可以理解但不太认同。</span></p>
+<p><span>还是想要做一个属于自己的，能用就行，搜了下也没有用 Flutter 写的。正值 DeepSeek 发布了 V2，随后 V3 也出来，整合 chat/code 了，大模型的 API 价格被国内厂商打下来了，正好来做做。</span></p>
+<p><span>实现了一个完全本地数据的 Chat Client，配置自己的提供商和 key（deepseek接口和openai一样，大多数都还是在follow openai的，这点很好），编辑保存不同的 prompt/参数 作为 Assistant，基于 Assistant 创建对话，能够搜索历史，对话重置，win端还做了一些常用的快捷键。</span></p>
+<p><span>第一个项目第一次遇到打包和发布问题，windows 端用 inno setup 打包成 exe 安装包，很简洁好用配置一次就好了。android 端 </span><code>flutter build apk</code><span> 看着很简单，但是安装了就会遇到了诸如证书问题、正式版本的应用权限问题、SDK 版本问题等一堆故障。配置文件也是五花八门，印象深刻国内还有连 oracle 的网络问题。从没写过 Java 的我也是淌了不少坑，最终也没完全理解 sdk/gradle 的许多问题，也是能打包分发了。感觉商业包袱历史包袱太重了，整个过程体感极差，个人很不喜欢。但为了能在手机上用原生应用，不得不配合这套规则。</span></p>
+<p><span>用上了 AI 生成 APP Icon，白嫖大善人的 r2 做图床放了一些静态资源，不快但是能用。学了一点字体的基础知识，用上了一个名字也很美的中文开源字体，叫 </span><a href="https://github.com/lxgw"><span>lxgw</span></a><span>，落霞与孤鹜齐飞。</span></p>
+<p><span>初学做 APP 真的很有意思也很有成就感。</span></p>
+</section>
+<section id="xbb">
+
+    <h3>
+    <a href="#xbb"><span>笔记 - </span><a href="https://github.com/EluvK/xbb"><span>xbb</span></a> </a>
+    </h3>
+<p><span>第二个做了一个笔记应用，Markdown 编辑渲染，按仓库分类保存，支持分享仓库给他人订阅，并写了一个配套的服务端来实现云存储和多端数据同步。</span></p>
+<p><span>后端 web 框架用了一个国人开发的 </span><a href="https://salvo.rs/"><span>salvo</span></a><span>，很喜欢其表达的简洁性，适合这种小项目。</span></p>
+<p><span>数据库继续用 sqlite，dart/rust 都有很好用的库支持。</span></p>
+</section>
+<section id="daydayup">
+
+    <h3>
+    <a href="#daydayup"><span>课表记录 - </span><a href="https://github.com/EluvK/daydayup"><span>daydayup</span></a> </a>
+    </h3>
+<p><span>这个需求是年后跟姐姐聊天时提出来的，她说她们宝妈们根本找不到一个好用的 APP 给孩子补习班做记录，弄不清楚机构到底有没有多扣除课时费用。跟“客户”沟通了个把小时，梳理清楚了她们的需求，花了大概三周开发出来了。</span></p>
+<p><span>场景是填入课程的上课，软件自动排列出后续的课程，支持日历/列表/范围查看等。如果实际缺课再手动标注。</span></p>
+<p><span>日历组件、选择器这些组件找到了十分好用的三方库，丝滑流畅，感谢开源社区。</span></p>
+<p><span>记得最让我头疼的问题有两个，一个是时间的处理，区分日期和时间，时区的处理，每周几、每双周这种间隔逻辑，不难但是有些费脑。另一个就是动态排课逻辑，身兼产品设计和开发，在这里陷入了一段没有明确需求就开发的泥潭，我记得有个周末的下午我左右脑互搏了很久。也是这个项目结果里自己对自己最不满意的一部分，定义好边界和用户场景再开发是很重要的。</span></p>
+</section>
+<section id="planetx">
+
+    <h3>
+    <a href="#planetx"><span>桌游复刻 - </span><a href="https://github.com/EluvK/planetx_client"><span>planetx</span></a> </a>
+    </h3>
+<p><span>这是一个今年玩的一个</span><a href="https://boardgamegeek.com/boardgame/279537/the-search-for-planet-x"><span>桌游 The Search for Planet X</span></a><span> 的复刻线上项目。玩家需要在一片随机生成但有一定规律的星图里，使用各种手段获取线索和信息，获取分数并逐步缩小范围定位到那个神秘的目标行星 X。猜测其它玩家的行动和意图也是游戏很有意思的一部分。记得线下玩了三四把保持着 100% 首猜且正确（虽然总分上可能没赢），那段时间有点上头。</span></p>
+<p><span>线下需要纸笔同时也需要一个网站来做后台的地图生成和猜测验证，这太适合做一个在线版本了。于是就有了这个项目。</span></p>
+<p><span>先快速验证了一下地图生成的算法（类似开放世界种子生成）是可以写出来。然后研究了下前面项目都没接触过的 socketio，因为必须要实现服务端到客户端的通信，需要自动更新状态。</span></p>
+<p><span>扇形分块的星图在AI帮助下很快就能把坐标计算代码撸出来，好像也没花两周就弄出来了第一个可对战版本。前端用 github page 部署了 Web 版本，买了个域名研究了下 cf 的后端转发功能。</span></p>
+<p><span>上线 Web 版本还有个加载大小问题，比如静态的字体文件太大了、找了个python工具挑选出其中的常用字集，减少了 90%+ 的大小。（冷知识，彗星的彗字，不在3500常用汉字里）</span></p>
+<p><span>后面想着开发一个bot来和人对战，bot 依据最简单的贪心逻辑，穷举所有可能的行动和预期结果，根据预期结果对降低当前可能总数的效果进行评价，选择平均每动最优的那个。这个算法需要遍历所有可能的星图，在困难模式18个扇区的情况下，总数是百万级别的可能数（中间甚至发现了发行商写的博客资料里，这个可能数是错误的），所有可能数在后端需要占用 20 MB内存，不过会在一两步之后就快速下降到忽略不计了。</span></p>
+<p><span>就这么一个完全不考虑其它玩家行动，仅根据客观事实挑选一个依据我随手写的评价函数里最优的行动，在我假装不知道它的行动逻辑以此获取额外信息的情况下，bot 大多数情况下都能赢过我，在绝对的算力压制面前，人类直觉的评价函数确实太弱了。</span></p>
+<p><span>虽然整体玩的时间 &lt;&lt; 开发时间。后端现在大概也挂了（好像是 cf 转发的 proxy 问题，换了个服务器后不记得咋配置了就没折腾）</span></p>
+</section>
+</section>
+<section id="s-2">
+
+    <h2>
+    <a href="#s-2"><span>收获感受</span> </a>
+    </h2>
+<p><span>AI Client 帮助我加速了日常工作里的重复性工作，调教好一些 assistant(prompt)，轻度使用的API花费几乎忽略不计，效果比开一个网页端也好很多，还自带分类归档效果。</span></p>
+<p><span>XBB 用来记录分享日常生活，不同于即时通讯工具，这种订阅分享和无需明确回复的方式，让我和异地伴侣的分享变得更多，记录下生活的点滴。</span></p>
+<p><span>想把这些项目再打磨一下，不过目前还找不太到动力，最后一个可以作罢，前两个日常每天用，之前还有个想法时是结合起来，笔记可以变成 RAG，再加上一个智能剪贴板的功能自动归档每日剪贴板内容。</span>
+<span>课表也有想法做成一个 Web 版本，解决打包发布更新的问题，也能支持更多平台（有浏览器就行），但是就需要长期持续的维护成本了。</span></p>
+<section id="vs-Web">
+
+    <h3>
+    <a href="#vs-Web"><span>原生应用 vs Web</span> </a>
+    </h3>
+<p><span>Flutter 跨平台支持得还是很好，一套代码主体，写少量平台特定的代码就可以实现不同平台的适配。</span></p>
+<p><span>但是！能写出来到能给用户用之间还隔了很远。真的想让普通人能随时下载你的 APP，就不得不玩苹果谷歌微软以及国内应用商店它们的游戏。对于一个早期学习的开发者，直接被苹果一年99美元的开发者账号劝退（买一年 Copilot 也才这个价格）。</span></p>
+<p><span>好在除了 Apple 家的根本无法分享，其它平台还是可以通过各种方式打包出来，自己分发</span>&ldquo;<span>包含不被信任的证书</span>&rdquo;<span>的应用。虽然存在不方便，但至少可以让自己和身边人用上，开源在 Github Release Pages 上也能分享，项目本身代码开源再用 action 打包也是一种足够被“信任”的方式了。</span></p>
+<p><span>所以后面的项目尝试了下 Web 版本，完全没有这些证书、发布更新的问题，版本可以全部由服务端控制来更新。但是会存在的缺点是性能和用户体验可能不如原生应用那么好；以及如果是有状态且业务上并不需要联网的 APP，也不得新增一个后端服务来存储，你总不能依靠不靠谱的本地缓存来实现；同时也还是需要购买一些域名和服务器来部署。</span></p>
+<p><span>所以后续如果继续做些独立小项目，如果可以肯定会更加倾向于先只做 Web 版本。不过 flutter 的 web 性能问题如果不解决，可能还是需要切换到其它语言/框架。</span></p>
+</section>
+<section id="s-3">
+
+    <h3>
+    <a href="#s-3"><span>不要重复造轮子</span> </a>
+    </h3>
+<p><span>可以造轮子，但是不要重复造轮子。我始终相信任何“新”的尝试都是有意义的，弯路只是让到达目标的路程远了，后续不断优化迭代工具链就好。</span></p>
+<p><span>体验过手搓一个 picker 才能更好地用上现存的三方库。</span></p>
+</section>
+<section id="AI">
+
+    <h3>
+    <a href="#AI"><span>AI</span> </a>
+    </h3>
+<p><span>在 AI 的帮助下，能力可以很快速的外延到新的领域，对特定领域的熟练度的壁垒很容易被打破，一些通用的工程思维反而更加重要。</span></p>
+</section>
+</section>
+]]></content>
+</entry>
+
+<entry>
+<title type="text">Best Enum</title>
+<link href="https://eluvk.github.io/2025/08/06/best-enum.html" rel="alternate" type="text/html" title="Best Enum" />
+<published>2025-08-06T00:00:00+00:00</published>
+<updated>2025-08-06T00:00:00+00:00</updated>
+<id>https://eluvk.github.io/2025/08/06/best-enum</id>
+<author><name>EluvK</name></author>
+<summary type="html"><![CDATA[在 Rust 吸引人的诸多优点中，Enum 肯定十分值得一提。对于从 C/C++ 转过来的开发者来说，看到这种自带 namespace 的枚举，不仅可以在一个枚举值里存储其他类型的值，甚至每个枚举值都可以有不同类型的值，实在令人耳目一新。]]></summary>
+<content type="html" xml:base="https://eluvk.github.io/2025/08/06/best-enum.html"><![CDATA[
+    <h1>
+    <a href="#Best-Enum"><span>Best Enum</span> <time datetime="2025-08-06">Aug 6, 2025</time></a>
+    </h1>
+<p><span>在 Rust 吸引人的诸多优点中，Enum 肯定十分值得一提。对于从 C/C++ 转过来的开发者来说，看到这种自带 namespace 的枚举，不仅可以在一个枚举值里存储其他类型的值，甚至每个枚举值都可以有不同类型的值，实在令人耳目一新。</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-keyword">enum</span> <span class="hl-title class_">Message</span> {</span>
+<span class="line">    Join { id: <span class="hl-type">u32</span>, name: <span class="hl-type">String</span> },</span>
+<span class="line">    <span class="hl-title function_ invoke__">Move</span>(Point),</span>
+<span class="line">    Quit,</span>
+<span class="line">}</span>
+<span class="line"><span class="hl-keyword">struct</span> <span class="hl-title class_">Point</span> {</span>
+<span class="line">    x: <span class="hl-type">i32</span>,</span>
+<span class="line">    y: <span class="hl-type">i32</span>,</span>
+<span class="line">}</span></code></pre>
+
+</figure>
+<p><span>作为 Rust 的一等公民，也是完全融入到语言的类型系统里，最最基础的 </span><code>Option</code><span> 和 </span><code>Result</code><span> 类型都基于 Enum 实现：</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-keyword">enum</span> <span class="hl-title class_">Option</span>&lt;T&gt; {</span>
+<span class="line">    <span class="hl-literal">None</span>,</span>
+<span class="line">    <span class="hl-title function_ invoke__">Some</span>(T),</span>
+<span class="line">}</span></code></pre>
+
+</figure>
+<p><span>诸如模式匹配、穷尽性检查等特性都能用上，写出的代码的抽象层度高、可读性和简洁性都很不错。</span></p>
+<section id="Algebraic-data-type-ADT">
+
+    <h2>
+    <a href="#Algebraic-data-type-ADT"><span>代数数据类型（Algebraic data type，缩写：ADT）</span> </a>
+    </h2>
+<p><span>包括 </span><strong><strong><span>和类型</span></strong></strong><span> 和 </span><strong><strong><span>积类型</span></strong></strong><span>两种。</span></p>
+<ul>
+<li>
+<span>积类型（Product Type）：表示由多种类型组合而成，总可能数等于包含的每种类型的每种可能数的乘积。</span>
+</li>
+<li>
+<span>和类型（Sum Type）：表示可以是多种类型中的一种，总可能数等于包含的每种类型的可能数之和。</span>
+</li>
+</ul>
+<p><span>如果一个语言的设计里提到了 ADT，那么通常它都会包含能覆盖这两种类型的实现。</span></p>
+<p><span>能看出 Rust 的 Enum 是和类型的，Tuple/Struct 是积类型的。</span></p>
+<section id="Product-Type-And">
+
+    <h3>
+    <a href="#Product-Type-And"><span>Product Type | And | </span><code>+</code> </a>
+    </h3>
+<p><span>比如一个 </span><code>Point</code><span> 结构体，它由两个 i32 组成，我们可以说这个 Point 包含一个 i32 </span><strong><span>和(And)</span></strong><span> 另一个 i32</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-keyword">struct</span> <span class="hl-title class_">Point</span> {</span>
+<span class="line">    x: <span class="hl-type">i32</span>,</span>
+<span class="line">    y: <span class="hl-type">i32</span>,</span>
+<span class="line">}</span></code></pre>
+
+</figure>
+<p><span>所有 Point 的集合会包含所有可能的 (x, y) 对。</span></p>
+</section>
+<section id="Sum-Type-Or">
+
+    <h3>
+    <a href="#Sum-Type-Or"><span>Sum Type | Or | </span><code>*</code> </a>
+    </h3>
+<p><span>比如 </span><code>Option&lt;T&gt;</code><span> 可以是 </span><code>None</code><span> </span><strong><span>或者(Or)</span></strong><span> </span><code>Some(T)</code><span>，总可能数为 1 + N（其中 N 为 </span><code>T</code><span> 的可能数）。</span></p>
+<p><span>因此通常会说 Enum 是 Sum Type 在 Rust 中的实现方式，也可以称 Enum 为 </span><a href="https://en.wikipedia.org/wiki/Tagged_union"><span>Tagged Union</span></a></p>
+<ul>
+<li>
+<span>tag (Discriminant) 表明这是哪一类枚举成员，编译器会最小化其大小，甚至一些情况下可以做到 0 大小。（niche optimization， e.g. </span><code>Option&lt;&amp;T&gt;</code><span> ）</span>
+</li>
+<li>
+<span>union (Payload) 保存枚举值的实例, 根据 tag 的不同而解释不同</span>
+</li>
+</ul>
+<p><span>Tagged Union 有很多类似含义的术语 variant/discriminated union/disjoint union/sum type/coproduct 等。</span></p>
+<p><span>这在函数式编程语言里很常见，Rust 也是从 Haskell 等语言中借鉴了这个思想。</span></p>
+</section>
+<section id="Exponential-Type-Function">
+
+    <h3>
+    <a href="#Exponential-Type-Function"><span>Exponential Type | Function | </span><code>^</code> </a>
+    </h3>
+<p><span>我们其实可以用代数的方式来表示这些类型，这里的 </span><code>×</code><span> 表示积，</span><code>+</code><span> 表示和，所有类型都可以类比成一个多项式：</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-keyword">type</span> <span class="hl-title class_">Point</span> = <span class="hl-type">i32</span> * <span class="hl-type">i32</span>;</span>
+<span class="line"><span class="hl-keyword">type</span> <span class="hl-title class_">OptionT</span> = <span class="hl-number">1</span> + T;</span></code></pre>
+
+</figure>
+<p><span>实际上还有 Exponential Type（指数类型），</span><span class="math inline">\(A^B\)</span><span> 表示从 </span><span class="math inline">\(B\)</span><span> 到 </span><span class="math inline">\(A\)</span><span> 的函数类型。其可能的数为 </span><span class="math inline">\(A^{B}\)</span><span>，即 </span><span class="math inline">\(A\)</span><span> 的可能数的 </span><span class="math inline">\(B\)</span><span> 次方。那么自然我们可以把一个从 </span><span class="math inline">\(B\)</span><span> 到 </span><span class="math inline">\(A\)</span><span> 的函数认为是一个 Exponential Type。</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-keyword">fn</span> <span class="hl-title function_">func</span>(b: B) <span class="hl-punctuation">-&gt;</span> A;</span>
+<span class="line"></span>
+<span class="line"><span class="hl-comment">// 如果我们认为 func 是一个类型，那么它的类型可以表示为如下：</span></span>
+<span class="line"><span class="hl-comment">// 其包含 B 的所有可能值的个数个成员，每个成员对应一个 A 的可能值的结果</span></span>
+<span class="line"><span class="hl-keyword">struct</span> <span class="hl-title class_">func</span> {</span>
+<span class="line">    b1: A,</span>
+<span class="line">    b2: A,</span>
+<span class="line">    <span class="hl-comment">// ...</span></span>
+<span class="line">    bn: A,</span>
+<span class="line">}</span></code></pre>
+
+</figure>
+<p><span>自然这个类型 </span><code>func</code><span> 的可能数就是 </span><span class="math inline">\(A^{B}\)</span><span>。</span></p>
+</section>
+</section>
+<section id="More-in-Enum">
+
+    <h2>
+    <a href="#More-in-Enum"><span>More in Enum</span> </a>
+    </h2>
+<section id="FixPoint">
+
+    <h3>
+    <a href="#FixPoint"><span>FixPoint</span> </a>
+    </h3>
+<p><span>如果尝试写过 Rust 里的链表，一定会对这个递归结构很熟悉：</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-keyword">enum</span> <span class="hl-title class_">List</span>&lt;T&gt; {</span>
+<span class="line">    <span class="hl-title function_ invoke__">Nil</span>(),</span>
+<span class="line">    <span class="hl-title function_ invoke__">Cons</span>(T, <span class="hl-type">Box</span>&lt;List&lt;T&gt;&gt;),</span>
+<span class="line">}</span></code></pre>
+
+</figure>
+<p><span>仅作类型分析，我们稍作简化，去掉因为递归无限大小引入的 </span><code>Box</code><span>，同时假定类型 </span><code>T</code><span> 是 </span><code>i32</code><span>，那么这个链表的类型可以写成：</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-keyword">enum</span> <span class="hl-title class_">IntList</span> {</span>
+<span class="line">    <span class="hl-title function_ invoke__">Nil</span>(),</span>
+<span class="line">    <span class="hl-title function_ invoke__">Cons</span>(<span class="hl-type">i32</span>, IntList), <span class="hl-comment">// missing Box, won&#x27;t compile</span></span>
+<span class="line">}</span></code></pre>
+
+</figure>
+<p><code>IntList</code><span> 类型就可以代数地表示为：</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-keyword">type</span> <span class="hl-title class_">IntList</span> = <span class="hl-number">1</span> + (<span class="hl-type">i32</span> * IntList)</span></code></pre>
+
+</figure>
+<p><code>IntList</code><span> 在等式左右两边都出现了，所以这里其实是一个递归定义，实际上 </span><code>IntList</code><span> 刚好是</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-keyword">type</span> <span class="hl-title class_">IntListF</span>&lt;X&gt; = <span class="hl-number">1</span> + (<span class="hl-type">i32</span> * X)</span></code></pre>
+
+</figure>
+<p><span>的不动点，即 </span><code>IntList = IntListF(IntList)</code><span>。</span></p>
+</section>
+<section id="s-1">
+
+    <h3>
+    <a href="#s-1"><span>递归表达集合</span> </a>
+    </h3>
+<p><span>上面的递归定义，也可以让一个 Enum 表达出某个集合的所有可能值。比如所有的自然数的集合就可以用下面这个枚举来表达：</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-keyword">enum</span> <span class="hl-title class_">Nat</span> {</span>
+<span class="line">    Zero,</span>
+<span class="line">    <span class="hl-title function_ invoke__">Succ</span>(<span class="hl-type">Box</span>&lt;Nat&gt;),</span>
+<span class="line">}</span></code></pre>
+
+</figure>
+<p><code>Nat</code><span> 的可能值就可以是所有的自然数：0, 1, 2, 3, </span>&hellip;</p>
+<p><span>如果在 </span><code>Succ</code><span> 里增加一些内容，就会演变成链表。所以可以把链表看成是自然数的一个泛化。</span></p>
+
+<figure class="blockquote">
+<blockquote><p><span>lists are natural numbers which carry content.</span></p>
+</blockquote>
+
+</figure>
+</section>
+</section>
+<section id="Enum-in-API">
+
+    <h2>
+    <a href="#Enum-in-API"><span>Enum in API</span> </a>
+    </h2>
+<p><span>其实写这篇 blog 的最最出发点是实践里多次遇到了一个问题，然后在查找相关资料时发现了一些有趣的思想记录在上面。</span></p>
+<p><span>遇到的问题就是，当我们以这种 和类型 的思想来设计了一个 API 的 schema 后，如何能让它更好用。</span></p>
+<p><span>举个例子你有一个 API </span><code>POST /action</code><span> 需要在 reqbody 里填入 </span><code>Action</code><span>，它可以是 </span><code>Move</code><span>, </span><code>Attack</code><span>, </span><code>Heal</code><span> 等等，且不同的 </span><code>Action</code><span> 会有不同的参数。那么很自然可以用类似这样的 Enum 来表达：</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-keyword">enum</span> <span class="hl-title class_">Action</span> {</span>
+<span class="line">    <span class="hl-title function_ invoke__">Move</span>(Direction),</span>
+<span class="line">    <span class="hl-title function_ invoke__">Attack</span>(Target),</span>
+<span class="line">    <span class="hl-title function_ invoke__">Heal</span>(Amount),</span>
+<span class="line">}</span>
+<span class="line"><span class="hl-comment">// ... Direction, Target, Amount 等类型定义</span></span></code></pre>
+
+</figure>
+<p><span>尽管 OpenAPI 3.0 支持 </span><a href="https://swagger.io/docs/specification/v3_0/data-models/oneof-anyof-allof-not/"><code>oneOf</code><span> 语法</span></a><span>，可以写出这样的 schema：</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-attr">Action:</span></span>
+<span class="line">  <span class="hl-attr">oneOf:</span></span>
+<span class="line">    <span class="hl-bullet">-</span> <span class="hl-string">$ref:</span> <span class="hl-string">&#x27;#/components/schemas/Move&#x27;</span></span>
+<span class="line">    <span class="hl-bullet">-</span> <span class="hl-string">$ref:</span> <span class="hl-string">&#x27;#/components/schemas/Attack&#x27;</span></span>
+<span class="line">    <span class="hl-bullet">-</span> <span class="hl-string">$ref:</span> <span class="hl-string">&#x27;#/components/schemas/Heal&#x27;</span></span></code></pre>
+
+</figure>
+<p><span>但是这个 </span><code>oneOf</code><span> 没有 tag name，且现时情况下还有检查工具支持不完善、语言代码生成工具不识别等问题，会导致不得不使用退化成 object 的方式来表达：</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-attr">Action:</span></span>
+<span class="line">  <span class="hl-attr">type:</span> <span class="hl-string">object</span></span>
+<span class="line">  <span class="hl-attr">properties:</span></span>
+<span class="line">    <span class="hl-attr">move:</span></span>
+<span class="line">      <span class="hl-string">$ref:</span> <span class="hl-string">&#x27;#/components/schemas/Move&#x27;</span></span>
+<span class="line">    <span class="hl-attr">attack:</span></span>
+<span class="line">      <span class="hl-string">$ref:</span> <span class="hl-string">&#x27;#/components/schemas/Attack&#x27;</span></span>
+<span class="line">    <span class="hl-attr">heal:</span></span>
+<span class="line">      <span class="hl-string">$ref:</span> <span class="hl-string">&#x27;#/components/schemas/Heal&#x27;</span></span></code></pre>
+
+</figure>
+<p><span>这种方式虽然可以表达出 Action 的所有可能值，但是却失去了 Enum 的语义。所以成员都只能定义成可选的，但业务又要求</span><strong><strong><span>有且仅有一个</span></strong></strong><span>成员存在。于是就会出现许多小问题：</span></p>
+<ul>
+<li>
+<span>在接收到请求的时候不得不额外的做唯一性检查，这本该是生成工具自动完成的内容，不应该混杂在业务逻辑里</span>
+</li>
+<li>
+<span>不同语言的 SDK 代码、前端调用时都需要理解这个约束。因为它们不一定有 sum type 的概念</span>
+</li>
+</ul>
+<p><span>Not a perfect world.</span></p>
+</section>
+<section id="References-Further-Reading">
+
+    <h2>
+    <a href="#References-Further-Reading"><span>References &amp;&amp; Further Reading</span> </a>
+    </h2>
+<p><a href="https://manishearth.github.io/blog/2017/03/04/what-are-sum-product-and-pi-types/"><span>What Are Sum, Product, and Pi Types?</span></a></p>
+</section>
+]]></content>
+</entry>
+
+<entry>
+<title type="text">Practical Git</title>
+<link href="https://eluvk.github.io/2025/07/24/pratical-git.html" rel="alternate" type="text/html" title="Practical Git" />
+<published>2025-07-24T00:00:00+00:00</published>
+<updated>2025-07-24T00:00:00+00:00</updated>
+<id>https://eluvk.github.io/2025/07/24/pratical-git</id>
+<author><name>EluvK</name></author>
+<summary type="html"><![CDATA[TL;DR 一些自以为是的 Git 经验和实践建议，有感而发，慎重参考。]]></summary>
+<content type="html" xml:base="https://eluvk.github.io/2025/07/24/pratical-git.html"><![CDATA[
+    <h1>
+    <a href="#Practical-Git"><span>Practical Git</span> <time datetime="2025-07-24">Jul 24, 2025</time></a>
+    </h1>
+<p><span>TL;DR 一些自以为是的 Git 经验和实践建议，有感而发，慎重参考。</span></p>
+<section id="Merge-vs-Rebase">
+
+    <h2>
+    <a href="#Merge-vs-Rebase"><span>Merge vs Rebase</span> </a>
+    </h2>
+<p><span>建议：</span><strong><strong><span>Merge into main, but rebase feature branches</span></strong></strong></p>
+<p><span>不建议：自己执行任何一句 git merge 命令，（起码我想不到某一个场景是必须这么做的）。让你的 CI 工具来做这件事（把特性分支最终合入主干）。</span></p>
+<p><span>如果你需要解决多个特性之间的冲突，梳理清楚其先后顺序，让后来的特性分支 rebase 到前面的特性分支上。或者更好的，提取出稳定的公共的部分作为共同前缀。</span>
+<span>如果冲突多到你难以处理 rebase 命令，且不是因为你自己的 commit 历史过于复杂上，那必定是需求拆解的问题。</span></p>
+<p><span>最终在主干上的所有的 merge 节点的集合就是你二分查找问题的截点。</span></p>
+</section>
+<section id="Commit-Message">
+
+    <h2>
+    <a href="#Commit-Message"><span>Commit Message</span> </a>
+    </h2>
+<p><span>如果你的组织有规范，遵守它。不过如果规范形式主义远大于实际意义，不妨试试那个神奇的 </span><a href="https://code.visualstudio.com/docs/copilot/copilot-smart-actions#_generate-a-commit-message-and-pr-information"><span>✨ 按钮</span></a><span>来减少心智负担。</span></p>
+<p><span>有种我赞同的说法是：如果你的项目里所有的 commit message 都有着简短的总结和无比详细的描述，那通常说明这里的 CI 和 Review 流程太差劲了。</span></p>
+<p><span>开发过程中不是所有 commit 都需要有意义，你可以在第一个 commit 里写下特性包含的内容和方向。完成一点就可以提交保存下来，甚至可以直接 </span><code>--allow-empty</code><span> 来提交一个空的 commit 梳理自己的思路。后续 commit 随时提交，写个 </span><code>.</code><span> 就行。当你差不多满意了，rebase -i 全部 fixup 到第一个就行，优美一点还可以 amend date 让时间戳更正确。</span></p>
+<p><span>个人可能是有些奇妙的羞耻感，对于一些“愚蠢”的中间错误，不想留下痕迹给后人看，所以我会倾向于继续合并掉这些中间过程。也可以合理地解释为 Git 历史是用来回溯的，冗余甚至错误的信息只会增加负面影响，所以没有必要保留。</span></p>
+</section>
+<section id="gitignoreinclude">
+
+    <h2>
+    <a href="#gitignoreinclude"><span>.git</span><del><span>ignore</span></del><span>include</span> </a>
+    </h2>
+<p><span>看到的一篇</span><a href="https://rgbcu.be/blog/gitignore/"><span>文章</span></a><span>讲如何把你的 .gitignore 文件用成只允许特定文件的白名单，其他的都不允许提交。之前知道这种 </span><code>!</code><span> 的用法，但从来没想过要这么做。</span></p>
+<p><span>感觉是有趣的一个实践，保持了我喜欢的“默认拒绝”，“保证知道你在做什么的”特点。</span></p>
+<p><span>还能顺便解决你没用过的各种 IDE 的配置文件、不同操作系统平台的特别文件（点名批评 .DS_Store）被其它人失误提交的问题。</span></p>
+<p><span>具体执行大概可以这么写：</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line">*</span>
+<span class="line"></span>
+<span class="line">!.gitignore</span>
+<span class="line"></span>
+<span class="line"># whitelist `src` directories and their children, regardless of place</span>
+<span class="line">!src/</span>
+<span class="line">!src/**/</span>
+<span class="line">!src/**/*.rs</span>
+<span class="line">!Cargo.{toml,lock}</span>
+<span class="line"></span>
+<span class="line">!/docs/</span>
+<span class="line">!/docs/*.md</span></code></pre>
+
+</figure>
+<p><span>tradeoff 是你需要手动维护这个白名单，添加的任何新模块都要注明一下。</span></p>
+</section>
+<section id="Looking-forward">
+
+    <h2>
+    <a href="#Looking-forward"><span>Looking forward</span> </a>
+    </h2>
+<p><span>受限于环境，自己还没享受到但是期望的流程：</span></p>
+<ol>
+<li>
+<span>所有改动是小且明确的，且并不是所有变动都需要完整的真实环境验证才能合入主干。很多时候只需要 CI 跑通就行了。</span>
+</li>
+<li>
+<span>CI 和 CI 后操作是无需手动干预的，如设置好检视OK + CI 全部通过以后可自动执行合入操作。</span>
+</li>
+<li>
+<span>成熟的团队，代码检视工作甚至都可以是后置的，不阻塞合入。检视意见完全可以在后续用新的 patch 继续处理。</span>
+</li>
+</ol>
+<p><span>在开发之后，CI、检视、合入、发布这些步骤都不应该是完全同步阻塞的。</span></p>
+</section>
+]]></content>
+</entry>
+
+<entry>
+<title type="text">LLM Agent Projects</title>
+<link href="https://eluvk.github.io/2025/05/08/llm-agent-projects.html" rel="alternate" type="text/html" title="LLM Agent Projects" />
+<published>2025-05-08T00:00:00+00:00</published>
+<updated>2025-05-08T00:00:00+00:00</updated>
+<id>https://eluvk.github.io/2025/05/08/llm-agent-projects</id>
+<author><name>EluvK</name></author>
+<summary type="html"><![CDATA[汇总一些最近感兴趣的项目信息。]]></summary>
+<content type="html" xml:base="https://eluvk.github.io/2025/05/08/llm-agent-projects.html"><![CDATA[
+    <h1>
+    <a href="#LLM-Agent-Projects"><span>LLM Agent Projects</span> <time datetime="2025-05-08">May 8, 2025</time></a>
+    </h1>
+<p><span>汇总一些最近感兴趣的项目信息。</span></p>
+<section id="MCP">
+
+    <h2>
+    <a href="#MCP"><a href="https://github.com/modelcontextprotocol"><span>MCP</span></a> </a>
+    </h2>
+<p><span>MCP（Model Context Protocol，即模型上下文协议）是由 Anthropic（Claude 的母公司）提出的一个协议，旨在为 LLM（大型语言模型）通过一套标准化的协议提供拓展功能工具箱。赋予 LLM 访问外部数据，使用特定工具和 API 的能力。</span></p>
+<p><span>Latest MCP 版本为 </span><a href="https://modelcontextprotocol.io/specification/2025-03-26"><span>2025-03-26</span></a><span>，最新这一版本引入了对 </span><code>Streamable HTTP</code><span> 的支持，允许 LLM 通过 HTTP 流式传输数据。</span></p>
+<section id="MCP-Transport">
+
+    <h3>
+    <a href="#MCP-Transport"><span>MCP - Transport</span> </a>
+    </h3>
+<p><span>编码：所有消息均采用 </span><strong><strong><span>JSON-RPC 2.0</span></strong></strong><span> 格式，必须使用 </span><strong><strong><span>UTF-8</span></strong></strong><span> 编码。</span>
+<span>传输： </span><strong><strong><code>stdio</code></strong></strong><span>（优先支持）：通过标准输入/输出流通信。/ </span><strong><strong><code>Streamable HTTP</code></strong></strong><span>（新版推荐）：基于 HTTP 的增强传输，支持流式交互。</span></p>
+<section id="Streamable-HTTP">
+
+    <h4>
+    <a href="#Streamable-HTTP"><span>Streamable HTTP</span> </a>
+    </h4>
+<ul>
+<li>
+<strong><strong><span>统一端点</span></strong></strong><span>：单个 HTTP 路径（如 </span><code>/mcp</code><span>）同时处理 </span><code>POST</code><span>（客户端→服务端）和 </span><code>GET</code><span>（服务端→客户端）。</span>
+</li>
+</ul>
+<table>
+<tr>
+<th><strong><strong><span>方向</span></strong></strong><span></span></th>
+<th><strong><strong><span>HTTP 方法</span></strong></strong><span></span></th>
+<th><strong><strong><span>Content-Type</span></strong></strong><span></span></th>
+<th><strong><strong><span>消息类型</span></strong></strong><span></span></th>
+<th><strong><strong><span>响应逻辑</span></strong></strong><span></span></th>
+</tr>
+<tr>
+<td><span>客户端 → 服务端</span></td>
+<td><span>POST</span></td>
+<td><code>application/json</code><span></span></td>
+<td><span>请求/通知/响应（或批量）</span></td>
+<td><span>- 纯响应/通知：返回 </span><code>202 Accepted</code><span>&lt;br&gt;- 含请求：返回 </span><code>application/json</code><span> 或 SSE 流</span></td>
+</tr>
+<tr>
+<td><span>服务端 → 客户端（推送）</span></td>
+<td><span>GET</span></td>
+<td><code>text/event-stream</code><span> (SSE)</span></td>
+<td><span>服务端主动发起的请求/通知（可批量）</span></td>
+<td><span>客户端需持续监听 SSE 流</span></td>
+</tr>
+</table>
+</section>
+</section>
+<section id="Feature">
+
+    <h3>
+    <a href="#Feature"><span>Feature</span> </a>
+    </h3>
+<p><span>MCP 区分服务端和客户端。客户端包括 Root 和 Sampling 两种功能。服务端包括 Prompts、Resources 和 Tools 三种功能。</span></p>
+<p><strong><strong><span>Root</span></strong></strong><span>: MCP 客户端通过 roots 特性向服务端暴露文件系统的可访问根目录，明确服务端能操作的文件范围边界。</span></p>
+<p><strong><strong><span>Sampling</span></strong></strong><span>: 允许服务端通过客户端请求 LLM 生成内容。服务端无需直接管理 API 密钥，通过客户端代理实现。</span></p>
+<p><strong><strong><span>Prompts</span></strong></strong><span>: 服务端提供结构化提示词模板，客户端可动态获取并填充参数生成最终提示。</span></p>
+<p><strong><strong><span>Resources</span></strong></strong><span>: 服务端暴露结构化数据（如文件、API 结果），供 LLM 获取上下文。</span></p>
+<p><strong><strong><span>Tools</span></strong></strong><span>: 服务端提供可执行工具（如 API 调用），由 LLM 按需触发。</span></p>
+</section>
+</section>
+<section id="PocketFlow">
+
+    <h2>
+    <a href="#PocketFlow"><a href="https://github.com/The-Pocket/PocketFlow"><span>PocketFlow</span></a> </a>
+    </h2>
+<p><span>一个极其精炼的 LLM 框架，100 行 python 代码，概况了一个简单有效的大模型工作流，利用这些最基本的原语，可以构建出复杂的工作流。</span></p>
+<section id="s-1">
+
+    <h3>
+    <a href="#s-1"><span>核心概念</span> </a>
+    </h3>
+<section id="Node">
+
+    <h4>
+    <a href="#Node"><a href="https://the-pocket.github.io/PocketFlow/core_abstraction/node.html"><span>Node</span></a> </a>
+    </h4>
+
+<figure>
+
+<img alt="node" src="https://github.com/the-pocket/.github/raw/main/assets/node.png?raw=true">
+</figure>
+<p><span>node 是一个执行任务的最小单元，整体流程会分为 prep, exec, post 三个阶段。prep 阶段可能从shared store 里获取数据，exec 阶段执行任务，post 阶段将结果存入 shared store。</span></p>
+<p><span>exec 部分支持失败后间隔重试，还可以再使用最终 fallback。</span></p>
+</section>
+<section id="Flow">
+
+    <h4>
+    <a href="#Flow"><a href="https://the-pocket.github.io/PocketFlow/core_abstraction/flow.html"><span>Flow</span></a> </a>
+    </h4>
+<p><span>Flow 定义了 node 之间的执行顺序，每个 node 的执行结果可能影响下一个是哪一个 node。</span></p>
+<p><span>简单来说就是 node 作为顶点，flow 是边，构成一个有向图。</span></p>
+<p><span>定义里 Flow 也是继承自 Node，不过我感觉这部分的设计有点奇怪，还没体会到这种设计的好处</span>&hellip;</p>
+</section>
+<section id="Communication">
+
+    <h4>
+    <a href="#Communication"><a href="https://the-pocket.github.io/PocketFlow/core_abstraction/communication.html"><span>Communication</span></a> </a>
+    </h4>
+<p><span>Nodes 和 Flow 之间的主要通过 shared store 来进行数据传递（通常是一个 dict）。</span></p>
+</section>
+<section id="Batch-Async">
+
+    <h4>
+    <a href="#Batch-Async"><span>Batch &amp;&amp; Async</span> </a>
+    </h4>
+<p><span>还有一些批量的异步的概念，比较好理解。</span></p>
+</section>
+</section>
+<section id="Patterns">
+
+    <h3>
+    <a href="#Patterns"><span>Patterns</span> </a>
+    </h3>
+<p><span>官方给出的示意图，可以基于此设计实现的流行的模式。</span></p>
+
+<figure>
+
+<img alt="pattern" src="https://github.com/The-Pocket/.github/raw/main/assets/design.png">
+</figure>
+</section>
+</section>
+<section id="RAG-Retrieval-Augmented-Generation">
+
+    <h2>
+    <a href="#RAG-Retrieval-Augmented-Generation"><span>[</span><a href="https://github.com/FareedKhan-dev/all-rag-techniques"><span>RAG (Retrieval-Augmented Generation)] 技术介绍</span></a> </a>
+    </h2>
+<p><span>必备特性：长文档预处理、实时索引、嵌入模型质量（特定领域可能需要微调）</span></p>
+<p><span>核心难点：如何调整分块策略、相似度阈值，引入动态权重（根据使用频率）、反馈循环机制（根据是否采纳结果）来增强检索的相关性和准确性。</span></p>
+<p><span>概念汇总：</span></p>
+<ul>
+<li>
+<span>嵌入模型（Embedding Models）：将文本转换为向量表示，可以用向量相似度来检索相关性。</span>
+</li>
+</ul>
+<p><span>实践上以下的这些操作需要根据实际场景自由组合。</span></p>
+<p><span>感受：</span>
+<span>这个项目的文档真的读起来，比它看起来的样子更无趣，各种优化手段和思路都很好理解，但是原文似乎像是AI批量生成的内容一样冗余，为了写而写。</span>
+<span>技术上无论怎么操作最后的落脚点还是向量相似度检索/LLM回答、中间套上用 LLM 处理马上要喂给 LLM 的内容的各种手段实在不好评价。因为感觉这种方式十分不精确，也无法证明其完善性，实践上如果使用的（理论最佳）策略强依赖于原始材料的质量、完整性，也很难落地通用些的项目。</span>
+<span>后面一些引入了意图检测，加上一些合适的步骤来避免没法答硬回答的想法很好。</span></p>
+<section id="01-simple-rag">
+
+    <h3>
+    <a href="#01-simple-rag"><span>01 simple rag</span> </a>
+    </h3>
+<p><span>基础的 RAG 实现：将全文分割成一个个chunk，按照相似度检索出 top k 相关的 chunk，拼接成一个 Context prompt 传入 LLM。</span></p>
+</section>
+<section id="02-semantic-chunking">
+
+    <h3>
+    <a href="#02-semantic-chunking"><span>02 semantic chunking</span> </a>
+    </h3>
+<p><span>提出一种分块策略：将大段落按照其中句子的语义进行分块，相比于固定段落/长度的分块策略，可以更好的精炼每个 chunk 的内容。也能提高检索的相关性准确性。具体有多种方法：</span></p>
+<ul>
+<li>
+<span>百分位数法：计算所有相似性差异的 X 分位数，并在相似性下降超过该值的地方进行分块。</span>
+</li>
+<li>
+<span>标准差法：在相似性下降超过平均值减去 X 个标准差时进行分块。</span>
+</li>
+<li>
+<span>四分位距法（IQR）：使用四分位距（Q3 - Q1）来确定分块点。</span>
+</li>
+</ul>
+<p><span>执行的时候都是：先按照一句句话分开，计算每句的嵌入向量，然后计算每两句之间的相似度，选择一种分块策略来决定分块点，按照分块点重新拼接成 chunk。最后将 chunk 计算嵌入向量。回归到 RAG 的基本流程。</span></p>
+</section>
+<section id="03-chunk-size-selector">
+
+    <h3>
+    <a href="#03-chunk-size-selector"><span>03 chunk size selector</span> </a>
+    </h3>
+<p><span>提出了一种分块策略：按照不同的 length，再叠加一些 overlap 来分块。将不同长度的 chunk 都计算嵌入向量相似度选择最相关的 top k 个 chunk。回归到 RAG 的基本流程。</span></p>
+</section>
+<section id="04-context-enriched-rag">
+
+    <h3>
+    <a href="#04-context-enriched-rag"><span>04 context enriched rag</span> </a>
+    </h3>
+<p><span>Context-Enriched Retrieval: 在分块检索到最相关的 chunk 后，传入附近的上下文（如前后几句话）来丰富 chunk 的内容。可以提高检索的相关性准确性。</span></p>
+</section>
+<section id="05-contextual-chunk-headers-rag">
+
+    <h3>
+    <a href="#05-contextual-chunk-headers-rag"><span>05 contextual chunk headers rag</span> </a>
+    </h3>
+<p><span>标准的文本分块（chunking）可能丢失重要的上下文信息，导致检索效果较差。</span>
+<span>Contextual Chunk Headers (CCH) 方法通过为每个文本块生成高层次的上下文（如标题或章节名称），增强检索的准确性和回答的连贯性。</span></p>
+<p><span>通过为每个文本块生成标题并结合标题和内容进行检索。（个人评论：感觉如果最终的评价标准还是用向量相关性的话，对于原文内容的质量还是有很高的要求，在个人知识库里，一些不够完善的内容还是会影响检索效果。）</span></p>
+</section>
+<section id="06-augmentation-rag">
+
+    <h3>
+    <a href="#06-augmentation-rag"><span>06 augmentation rag</span> </a>
+    </h3>
+<p><span>引入了 问题生成（Question Generation），给定文本段落，让AI生成相关问题，然后将这些问题也作为查询来检索相关的文本段落。</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line">system_prompt = <span class="hl-string">&quot;You are an expert at generating relevant questions from text. Create concise questions that can be answered using only the provided text. Focus on key information and concepts.&quot;</span></span>
+<span class="line"></span>
+<span class="line"><span class="hl-comment"># Define the user prompt with the text chunk and the number of questions to generate</span></span>
+<span class="line">user_prompt = <span class="hl-string">f&quot;&quot;&quot;</span></span>
+<span class="line"><span class="hl-string">Based on the following text, generate <span class="hl-subst">{num_questions}</span> different questions that can be answered using only this text:</span></span>
+<span class="line"><span class="hl-string"></span></span>
+<span class="line"><span class="hl-string"><span class="hl-subst">{text_chunk}</span></span></span>
+<span class="line"><span class="hl-string"></span></span>
+<span class="line"><span class="hl-string">Format your response as a numbered list of questions only, with no additional text.</span></span>
+<span class="line"><span class="hl-string">&quot;&quot;&quot;</span></span></code></pre>
+
+</figure>
+</section>
+<section id="07-query-transform">
+
+    <h3>
+    <a href="#07-query-transform"><span>07 query transform</span> </a>
+    </h3>
+<p><span>引入了查询转换（Query Transformation），在检索之前对查询进行转换或增强，以提高检索的相关性和准确性。</span>
+<span>包括三种方法：</span></p>
+<ol>
+<li>
+<span>Rewrite 重写查询，用AI重写查询，使其更清晰或更具体。</span>
+</li>
+<li>
+<span>Step-back 回退提示，用AI生成更一般化的查询。</span>
+</li>
+<li>
+<span>Sub-query Decomposition 将复杂查询分解为多个子查询。</span>
+</li>
+</ol>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line">system_prompt = <span class="hl-string">&quot;You are an AI assistant specialized in improving search queries. Your task is to rewrite user queries to be more specific, detailed, and likely to retrieve relevant information.&quot;</span></span>
+<span class="line"></span>
+<span class="line"><span class="hl-comment"># Define the user prompt with the original query to be rewritten</span></span>
+<span class="line">user_prompt = <span class="hl-string">f&quot;&quot;&quot;</span></span>
+<span class="line"><span class="hl-string">Rewrite the following query to make it more specific and detailed. Include relevant terms and concepts that might help in retrieving accurate information.</span></span>
+<span class="line"><span class="hl-string"></span></span>
+<span class="line"><span class="hl-string">Original query: <span class="hl-subst">{original_query}</span></span></span>
+<span class="line"><span class="hl-string"></span></span>
+<span class="line"><span class="hl-string">Rewritten query:</span></span>
+<span class="line"><span class="hl-string">&quot;&quot;&quot;</span></span></code></pre>
+
+</figure>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line">system_prompt = <span class="hl-string">&quot;You are an AI assistant specialized in search strategies. Your task is to generate broader, more general versions of specific queries to retrieve relevant background information.&quot;</span></span>
+<span class="line"></span>
+<span class="line"><span class="hl-comment"># Define the user prompt with the original query to be generalized</span></span>
+<span class="line">user_prompt = <span class="hl-string">f&quot;&quot;&quot;</span></span>
+<span class="line"><span class="hl-string">Generate a broader, more general version of the following query that could help retrieve useful background information.</span></span>
+<span class="line"><span class="hl-string"></span></span>
+<span class="line"><span class="hl-string">Original query: <span class="hl-subst">{original_query}</span></span></span>
+<span class="line"><span class="hl-string"></span></span>
+<span class="line"><span class="hl-string">Step-back query:</span></span>
+<span class="line"><span class="hl-string">&quot;&quot;&quot;</span></span></code></pre>
+
+</figure>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line">system_prompt = <span class="hl-string">&quot;You are an AI assistant specialized in breaking down complex questions. Your task is to decompose complex queries into simpler sub-questions that, when answered together, address the original query.&quot;</span></span>
+<span class="line">    </span>
+<span class="line"><span class="hl-comment"># Define the user prompt with the original query to be decomposed</span></span>
+<span class="line">user_prompt = <span class="hl-string">f&quot;&quot;&quot;</span></span>
+<span class="line"><span class="hl-string">Break down the following complex query into <span class="hl-subst">{num_subqueries}</span> simpler sub-queries. Each sub-query should focus on a different aspect of the original question.</span></span>
+<span class="line"><span class="hl-string"></span></span>
+<span class="line"><span class="hl-string">Original query: <span class="hl-subst">{original_query}</span></span></span>
+<span class="line"><span class="hl-string"></span></span>
+<span class="line"><span class="hl-string">Generate <span class="hl-subst">{num_subqueries}</span> sub-queries, one per line, in this format:</span></span>
+<span class="line"><span class="hl-string">1. [First sub-query]</span></span>
+<span class="line"><span class="hl-string">2. [Second sub-query]</span></span>
+<span class="line"><span class="hl-string">And so on...</span></span>
+<span class="line"><span class="hl-string">&quot;&quot;&quot;</span></span></code></pre>
+
+</figure>
+</section>
+<section id="08-reranker">
+
+    <h3>
+    <a href="#08-reranker"><span>08 reranker</span> </a>
+    </h3>
+<p><span>重排序核心概念：</span></p>
+<p><span>首先使用基本的检索方法（如向量相似度）获取初步的相关文档或段落。</span>
+<span>对初步检索到的文档进行评分，继续用AI模型对每个文档进行分析，计算其相关性分数。</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-comment"># Define the system prompt for the LLM</span></span>
+<span class="line">system_prompt = <span class="hl-string">&quot;&quot;&quot;You are an expert at evaluating document relevance for search queries.</span></span>
+<span class="line"><span class="hl-string">Your task is to rate documents on a scale from 0 to 10 based on how well they answer the given query.</span></span>
+<span class="line"><span class="hl-string"></span></span>
+<span class="line"><span class="hl-string">Guidelines:</span></span>
+<span class="line"><span class="hl-string">- Score 0-2: Document is completely irrelevant</span></span>
+<span class="line"><span class="hl-string">- Score 3-5: Document has some relevant information but doesn&#x27;t directly answer the query</span></span>
+<span class="line"><span class="hl-string">- Score 6-8: Document is relevant and partially answers the query</span></span>
+<span class="line"><span class="hl-string">- Score 9-10: Document is highly relevant and directly answers the query</span></span>
+<span class="line"><span class="hl-string"></span></span>
+<span class="line"><span class="hl-string">You MUST respond with ONLY a single integer score between 0 and 10. Do not include ANY other text.&quot;&quot;&quot;</span></span>
+<span class="line"></span>
+<span class="line"><span class="hl-comment"># Define the user prompt for the LLM</span></span>
+<span class="line">user_prompt = <span class="hl-string">f&quot;&quot;&quot;Query: <span class="hl-subst">{query}</span></span></span>
+<span class="line"><span class="hl-string"></span></span>
+<span class="line"><span class="hl-string">Document:</span></span>
+<span class="line"><span class="hl-string"><span class="hl-subst">{result[<span class="hl-string">&#x27;text&#x27;</span>]}</span></span></span>
+<span class="line"><span class="hl-string"></span></span>
+<span class="line"><span class="hl-string">Rate this document&#x27;s relevance to the query on a scale from 0 to 10:&quot;&quot;&quot;</span></span></code></pre>
+
+</figure>
+<p><span>根据评分结果对文档进行重排序，选择最相关的文档作为最终结果。</span></p>
+</section>
+<section id="09-rse">
+
+    <h3>
+    <a href="#09-rse"><span>09 rse</span> </a>
+    </h3>
+<p><span>Relevant Segment Extraction (RSE) 技术，通过识别文档中更连续的相关片段作为相关性排序依据，原理是倾向于认为相关性强的片段一般都是连续的，所以用区间片段的相关性累计值来作为选取片段的依据。</span></p>
+</section>
+<section id="10-contextual-compression">
+
+    <h3>
+    <a href="#10-contextual-compression"><span>10 contextual compression</span> </a>
+    </h3>
+<p><span>在检索到的文本块中，过滤掉和查询无关的内容，仅保留最相关的部分；通过压缩上下文来减少噪声，提高语言模型生成的质量。</span></p>
+<p><span>选择性压缩（Selective）、摘要压缩（Summary）、提取压缩（Extraction）</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-comment"># Define system prompts for different compression approaches</span></span>
+<span class="line"><span class="hl-keyword">if</span> compression_type == <span class="hl-string">&quot;selective&quot;</span>:</span>
+<span class="line">    system_prompt = <span class="hl-string">&quot;&quot;&quot;You are an expert at information filtering. </span></span>
+<span class="line"><span class="hl-string">    Your task is to analyze a document chunk and extract ONLY the sentences or paragraphs that are directly </span></span>
+<span class="line"><span class="hl-string">    relevant to the user&#x27;s query. Remove all irrelevant content.</span></span>
+<span class="line"><span class="hl-string"></span></span>
+<span class="line"><span class="hl-string">    Your output should:</span></span>
+<span class="line"><span class="hl-string">    1. ONLY include text that helps answer the query</span></span>
+<span class="line"><span class="hl-string">    2. Preserve the exact wording of relevant sentences (do not paraphrase)</span></span>
+<span class="line"><span class="hl-string">    3. Maintain the original order of the text</span></span>
+<span class="line"><span class="hl-string">    4. Include ALL relevant content, even if it seems redundant</span></span>
+<span class="line"><span class="hl-string">    5. EXCLUDE any text that isn&#x27;t relevant to the query</span></span>
+<span class="line"><span class="hl-string"></span></span>
+<span class="line"><span class="hl-string">    Format your response as plain text with no additional comments.&quot;&quot;&quot;</span></span>
+<span class="line"><span class="hl-keyword">elif</span> compression_type == <span class="hl-string">&quot;summary&quot;</span>:</span>
+<span class="line">    system_prompt = <span class="hl-string">&quot;&quot;&quot;You are an expert at summarization. </span></span>
+<span class="line"><span class="hl-string">    Your task is to create a concise summary of the provided chunk that focuses ONLY on </span></span>
+<span class="line"><span class="hl-string">    information relevant to the user&#x27;s query.</span></span>
+<span class="line"><span class="hl-string"></span></span>
+<span class="line"><span class="hl-string">    Your output should:</span></span>
+<span class="line"><span class="hl-string">    1. Be brief but comprehensive regarding query-relevant information</span></span>
+<span class="line"><span class="hl-string">    2. Focus exclusively on information related to the query</span></span>
+<span class="line"><span class="hl-string">    3. Omit irrelevant details</span></span>
+<span class="line"><span class="hl-string">    4. Be written in a neutral, factual tone</span></span>
+<span class="line"><span class="hl-string"></span></span>
+<span class="line"><span class="hl-string">    Format your response as plain text with no additional comments.&quot;&quot;&quot;</span></span>
+<span class="line"><span class="hl-keyword">else</span>:  <span class="hl-comment"># extraction</span></span>
+<span class="line">    system_prompt = <span class="hl-string">&quot;&quot;&quot;You are an expert at information extraction.</span></span>
+<span class="line"><span class="hl-string">    Your task is to extract ONLY the exact sentences from the document chunk that contain information relevant </span></span>
+<span class="line"><span class="hl-string">    to answering the user&#x27;s query.</span></span>
+<span class="line"><span class="hl-string"></span></span>
+<span class="line"><span class="hl-string">    Your output should:</span></span>
+<span class="line"><span class="hl-string">    1. Include ONLY direct quotes of relevant sentences from the original text</span></span>
+<span class="line"><span class="hl-string">    2. Preserve the original wording (do not modify the text)</span></span>
+<span class="line"><span class="hl-string">    3. Include ONLY sentences that directly relate to the query</span></span>
+<span class="line"><span class="hl-string">    4. Separate extracted sentences with newlines</span></span>
+<span class="line"><span class="hl-string">    5. Do not add any commentary or additional text</span></span>
+<span class="line"><span class="hl-string"></span></span>
+<span class="line"><span class="hl-string">    Format your response as plain text with no additional comments.&quot;&quot;&quot;</span></span></code></pre>
+
+</figure>
+</section>
+<section id="11-feedback-loop-rag">
+
+    <h3>
+    <a href="#11-feedback-loop-rag"><span>11 feedback loop rag</span> </a>
+    </h3>
+<p><span>动态的根据用户反馈来调整相关性评分。</span><strong><strong><span>将成功的问答纳入知识库</span></strong></strong><span>，增强长期的学习能力。</span></p>
+<p><span>思路很自然，实现比较玩具。这并不是一个仅在 RAG 场景下才需要的能力。</span></p>
+</section>
+<section id="12-adaptive-rag">
+
+    <h3>
+    <a href="#12-adaptive-rag"><span>12 adaptive rag</span> </a>
+    </h3>
+<p><span>用AI将用户查询的分类，再配合不同的检索策略来处理不同类型的查询。</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line"><span class="hl-comment"># Define the system prompt to guide the AI&#x27;s classification</span></span>
+<span class="line">system_prompt = <span class="hl-string">&quot;&quot;&quot;You are an expert at classifying questions. </span></span>
+<span class="line"><span class="hl-string">    Classify the given query into exactly one of these categories:</span></span>
+<span class="line"><span class="hl-string">    - Factual: Queries seeking specific, verifiable information.</span></span>
+<span class="line"><span class="hl-string">    - Analytical: Queries requiring comprehensive analysis or explanation.</span></span>
+<span class="line"><span class="hl-string">    - Opinion: Queries about subjective matters or seeking diverse viewpoints.</span></span>
+<span class="line"><span class="hl-string">    - Contextual: Queries that depend on user-specific context.</span></span>
+<span class="line"><span class="hl-string"></span></span>
+<span class="line"><span class="hl-string">    Return ONLY the category name, without any explanation or additional text.</span></span>
+<span class="line"><span class="hl-string">&quot;&quot;&quot;</span></span>
+<span class="line"></span>
+<span class="line"><span class="hl-comment"># Create the user prompt with the query to be classified</span></span>
+<span class="line">user_prompt = <span class="hl-string">f&quot;Classify this query: <span class="hl-subst">{query}</span>&quot;</span></span></code></pre>
+
+</figure>
+</section>
+<section id="13-self-rag">
+
+    <h3>
+    <a href="#13-self-rag"><span>13 self rag</span> </a>
+    </h3>
+<p><span>自反式 RAG，特点：</span></p>
+<ul>
+<li>
+<span>动态的（用LLM）决定是否要检索（在此前的 RAG 实现中，检索都是固定的步骤）。</span>
+</li>
+<li>
+<span>评估检索结果的相关性和准确性，如果不实用，不如直接使用 LLM 生成答案 / 反馈无法回答。</span>
+</li>
+</ul>
+</section>
+<section id="14-proposition-chunking">
+
+    <h3>
+    <a href="#14-proposition-chunking"><span>14 proposition chunking</span> </a>
+    </h3>
+<p><span>命题分块（Proposition Chunking），将文本分割成更小的命题单元（propositions），对生成的命题进行质量检查，包括准确性、清晰度、完整性和简洁性。</span></p>
+</section>
+<section id="15-multimodel-rag">
+
+    <h3>
+    <a href="#15-multimodel-rag"><span>15 multimodel rag</span> </a>
+    </h3>
+<p><span>使用视觉模型来对图像内容进行描述和提取，覆盖依赖图像数据的问题。</span></p>
+</section>
+<section id="16-fusion-rag">
+
+    <h3>
+    <a href="#16-fusion-rag"><span>16 fusion rag</span> </a>
+    </h3>
+<p><span>融合检索，结合语义检索和关键词检索两种方式，补全可能遗漏的关键词精确匹配的场景，来提高检索质量。</span></p>
+<p><span>把向量检索和 BM25 关键词检索的结果融合加权计算综合分数。</span></p>
+</section>
+<section id="17-graph-rag">
+
+    <h3>
+    <a href="#17-graph-rag"><span>17 graph rag</span> </a>
+    </h3>
+<p><span>基于图的 RAG，将知识组织成连接图而非平面文档集合。根据相似度和概念重合度来定义边权，查询时图遍历来找到相关上下文内容。</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line">system_message = <span class="hl-string">&quot;&quot;&quot;Extract key concepts and entities from the provided text.</span></span>
+<span class="line"><span class="hl-string">Return ONLY a list of 5-10 key terms, entities, or concepts that are most important in this text.</span></span>
+<span class="line"><span class="hl-string">Format your response as a JSON array of strings.&quot;&quot;&quot;</span></span></code></pre>
+
+</figure>
+</section>
+<section id="18-hierarchy-rag">
+
+    <h3>
+    <a href="#18-hierarchy-rag"><span>18 hierarchy rag</span> </a>
+    </h3>
+<p><span>解决传统 RAG 在处理大规模知识库时，如果对所有文本块一视同仁，可能上下文丢失或者检索效率低的问题。</span></p>
+<p><span>层次化索引的 RAG，先通过摘要识别相关文档主要内容，再对内容进行分开嵌入，分为两个向量存储。</span></p>
+</section>
+<section id="19-HyDE-rag">
+
+    <h3>
+    <a href="#19-HyDE-rag"><span>19 HyDE rag</span> </a>
+    </h3>
+<p><span>Hypothetical Document Embedding，假设文档嵌入，通过生成能回答用户问题的假设文档来作为嵌入搜索的参照对象。(看到这里真的笑出声了</span>&hellip;<span>)</span></p>
+
+<figure class="code-block">
+
+
+<pre><code><span class="line">system_prompt = <span class="hl-string">f&quot;&quot;&quot;You are an expert document creator. </span></span>
+<span class="line"><span class="hl-string">Given a question, generate a detailed document that would directly answer this question.</span></span>
+<span class="line"><span class="hl-string">The document should be approximately <span class="hl-subst">{desired_length}</span> characters long and provide an in-depth, </span></span>
+<span class="line"><span class="hl-string">informative answer to the question. Write as if this document is from an authoritative source</span></span>
+<span class="line"><span class="hl-string">on the subject. Include specific details, facts, and explanations.</span></span>
+<span class="line"><span class="hl-string">Do not mention that this is a hypothetical document - just write the content directly.&quot;&quot;&quot;</span></span>
+<span class="line"></span>
+<span class="line"><span class="hl-comment"># Define the user prompt with the query</span></span>
+<span class="line">user_prompt = <span class="hl-string">f&quot;Question: <span class="hl-subst">{query}</span>\n\nGenerate a document that fully answers this question:&quot;</span></span></code></pre>
+
+</figure>
+</section>
+<section id="20-crag">
+
+    <h3>
+    <a href="#20-crag"><span>20 crag</span> </a>
+    </h3>
+<p><span>Corrective RAG，评估检索结果的相关性，当本地检索结果不足时，通过网络搜索来补充，结合多个来源的结果生成答案。</span></p>
+</section>
+<section id="21-rag-with-rl">
+
+    <h3>
+    <a href="#21-rag-with-rl"><span>21 rag with rl</span> </a>
+    </h3>
+<p><span>使用 Reinforcement Learning (强化学习) 来优化。</span></p>
+<p><span>定义学习的核心组件：状态、动作空间和奖励：</span>
+<span>动作逻辑包括：重写查询、扩展上下文、过滤上下文、生成答案。</span>
+<span>使用奖励函数基于余弦相似度评估生成答案的质量。</span></p>
+</section>
+</section>
+]]></content>
+</entry>
+
+</feed>

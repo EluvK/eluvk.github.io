@@ -1,0 +1,466 @@
+
+<!DOCTYPE html>
+<html lang='en-US'>
+<head>
+  <meta charset='utf-8'>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Deep Birmingham</title>
+  <meta name="description" content="2026.08">
+  <link rel="icon" href="/favicon.png" type="image/png">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="canonical" href="https://eluvk.github.io/2026/12/02/deep-birmingham.html">
+  <link rel="alternate" type="application/rss+xml" title="EluvK" href="https://eluvk.github.io/feed.xml">
+  <style>
+  @font-face {
+    font-family: 'Open Sans'; src: url('/css/OpenSans-300-Normal.woff2') format('woff2');
+    font-weight: 300; font-style: normal;
+  }
+  @font-face {
+    font-family: 'JetBrains Mono'; src: url('/css/JetBrainsMono-400-Normal.woff2') format('woff2');
+    font-weight: 400; font-style: normal;
+  }
+  @font-face {
+    font-family: 'JetBrains Mono'; src: url('/css/JetBrainsMono-700-Normal.woff2') format('woff2');
+    font-weight: 700; font-style: normal;
+  }
+  @font-face {
+    font-family: 'EB Garamond'; src: url('/css/EBGaramond-400-Normal.woff2') format('woff2');
+    font-weight: 400; font-style: normal;
+  }
+  @font-face {
+    font-family: 'EB Garamond'; src: url('/css/EBGaramond-400-Italic.woff2') format('woff2');
+    font-weight: 400; font-style: italic;
+  }
+  @font-face {
+    font-family: 'EB Garamond'; src: url('/css/EBGaramond-700-Normal.woff2') format('woff2');
+    font-weight: 700; font-style: normal;
+  }
+  @font-face {
+    font-family: 'EB Garamond'; src: url('/css/EBGaramond-700-Italic.woff2') format('woff2');
+    font-weight: 700; font-style: italic;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; margin-block-start: 0; margin-block-end: 0; }
+
+  body {
+    max-width: 100ch;
+    padding: 4ch;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  header { margin-bottom: 2rem; }
+  header > nav { display: flex; column-gap: 2ch; align-items: baseline; flex-wrap: wrap; }
+  header a { font-style: normal; color: rgba(0, 0, 0, .8); text-decoration: none; }
+  header a:hover { color: rgba(0, 0, 0, .8); text-decoration: underline; }
+  header .title { font-size: 1.25em; flex-grow: 2; }
+
+  footer { margin-top: 2rem; }
+  footer > p { display: flex; column-gap: 2ch; justify-content: center; flex-wrap: wrap; }
+  footer a { color: rgba(0, 0, 0, .8); text-decoration: none; white-space: nowrap; }
+  footer i { vertical-align: middle; color: rgba(0, 0, 0, .8) }
+
+  </style>
+
+  <link rel="stylesheet" href="/css/main.css">
+  
+  <script type="text/javascript" id="MathJax-script" async="" src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
+  <script type="module">
+    import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+    mermaid.initialize({
+      startOnLoad: true,
+      theme: "default",
+      securityLevel: "loose",
+    });
+  </script>
+</head>
+
+<body>
+  <header>
+    <nav>
+      <a class="title" href="/">EluvK</a>
+      <a href="/readings.html">Readings</a>
+      <a href="/shortcuts.html">ShortCuts</a>
+      <a href="/about.html">About</a>
+      <!-- 
+      <a href="/resume.html">Resume</a>
+      <a href="/links.html">Links</a> 
+      -->
+    </nav>
+  </header>
+
+  <main>
+  <article >
+
+    <h1>
+    <a href="#Deep-Birmingham"><span>Deep Birmingham</span> <time datetime="2026-12-02">Dec 2, 2026</time></a>
+    </h1>
+<section id="Part-One-AI">
+
+    <h2>
+    <a href="#Part-One-AI"><span>Part One: 做个辅助 AI</span> </a>
+    </h2>
+<p><span>2026.08</span></p>
+<p><span>从杭州离开以后就失去了现实的桌游搭子，转战到 TTS 桌游模拟器上玩</span><a href="https://boardgamegeek.com/boardgame/224517/brass-birmingham"><span>《工业革命：伯明翰》</span></a><span>。对这个游戏的数值认知有了进一步的理解，整体规划能力的训练效果也比线下提升得更快——信息明确，有脚本辅助，不会被找钱算分这种琐事占据心力。前几天闲着无聊的时候，突然想到可以试试做一个伯明翰桌游的神经网络 AI。此前听说过有人做过《璀璨宝石：对决》的 AI，虽然伯明翰要复杂得多，还是在 Gemini 的撺掇下开启了新项目。</span></p>
+<p><span>初始的技术路线和 Gemini 规划得很清晰：用 Rust 写一个游戏引擎，模拟游戏状态数据，做操作合法性校验，先写出几个启发式策略跑基线；再用 PyO3 把这些数据结构和函数接口导出给 Python，把棋盘状态转成张量，用 PyTorch 训练神经网络。推理服务放在哪一端都行，只要输入一个局面，能吐出排名前几的推荐走法就行——以后甚至可以在 TTS 里写个插件读取盘面，直接调用这个接口做对局辅助。</span></p>
+<p><span>Gemini 当时告诉我，本地显卡完全够用：</span></p>
+
+<figure class="blockquote">
+<blockquote><p><span>《伯明翰》的状态空间虽然复杂，但其棋盘数据（地图点位、资源、手牌）用张量表示出来，尺寸其实很小（比如 </span><span class="math inline">\(100 \times 100\)</span><span> 级别的特征矩阵）。不需要训练百亿参数的模型，只需要训练一个几十万到几百万参数的轻量级 Policy-Value 神经网络（比如小型 ResNet 或 GNN）。</span></p>
+</blockquote>
+
+</figure>
+<p><span>后来的事实证明，显卡确实没成为瓶颈——因为根本还没轮到 GPU 发力，CPU 就先堵死了。</span></p>
+<section id="1-1-1316">
+
+    <h3>
+    <a href="#1-1-1316"><span>1.1 初代引擎与“1316 格答题卡”的算力瓶颈</span> </a>
+    </h3>
+<p><span>参考规则书文档和两个开源项目，半个小时就搭好了 Rust 引擎框架。但规则正确性的验收返工了很多次，模型对规则书和参考代码的注释理解有偏差，好几处边缘逻辑都写错了（比如铁路时代不能建 1 级除了陶瓷的限制、消耗免费资源的优先级等）。好在规则本身是有限且可验证的，靠手工补些易错的单元测试，还是磨出了一个能跑通的版本。</span></p>
+<p><span>但一进入搜索和训练阶段，问题就暴露在动作空间上。</span></p>
+<p><span>在任意一个伯明翰回合里，一个合法操作由几部分拼起来：</span></p>
+<ol>
+<li>
+<strong><strong><span>动作大类</span></strong></strong><span>：基础共 7 种（建造、修路、研发、卖货、贷款、侦察、跳过；到了铁路时代，修路动作还包含“花一份铁同时铺两条路”的双铁路组合，复杂度变成 </span><span class="math inline">\(O(n^2)\)</span><span>）。</span>
+</li>
+<li>
+<strong><strong><span>手牌</span></strong></strong><span>：手里最多 8 张牌，不同动作要丢 1 张或 3 张（侦察需要弃 3 留 2）。</span>
+</li>
+<li>
+<strong><strong><span>目标与资源来源</span></strong></strong><span>：全图 20 座城市共 49 个建造槽位（加上两个农场里的啤酒厂）、5 个商人地点的 9 个卖货需求位、39 条连线，以及买煤买铁时到底从哪一座矿场或市场拿货。</span>
+</li>
+</ol>
+<p><span>最早一版为了省事，Agent 把这些组合按固定规则摊平成一张包含 </span><strong><strong><span>1316 个槽位的动作表</span></strong></strong><span>（</span><code>policy_table_size = 1316</code><span>）。</span></p>
+<p><span>最早写出来的初代网络非常朴素，就是一个</span><strong><strong><span>多层感知机（MLP）</span></strong></strong><span>——你可以把它理解成最基础的数值打分器：把 </span><code>board(17, 49)</code><span>（49 个格子的状态）和 </span><code>links(6, 39)</code><span>（39 条连线的状态）各自通过线性层压扁后，直接求</span><strong><strong><span>均值和最大值（Mean/Max Pooling）</span></strong></strong><span>，再和全局信息 </span><code>global(50)</code><span>、己方手牌 </span><code>own_hand(35)</code><span> 以及当时图省事直接塞进去的</span><strong><strong><span>三家对手手牌 </span><code>opp_hands(105)</code></strong></strong><span> 拼成一条长向量，过两层 256 维全连接层后，直接输出 1316 个动作的分数，以及一个用 </span><code>tanh</code><span> 压缩到 </span><code>[-1, 1]</code><span> 的己方终局预期分。</span></p>
+<p><span>这套做法很快遇到两个硬伤：</span></p>
+<ol>
+<li>
+<strong><strong><span>CPU 先被打穿，GPU 只能干等</span></strong></strong><span>：每走一步 MCTS（蒙特卡洛树搜索，可以理解为在脑内提前推演几十步的树状草稿纸），CPU 都要重新算一遍这 1316 个槽位里哪几十个是合法的，把不合法的全部屏蔽掉。再加上伯明翰有暗牌，单人视角下不能看对手真实手牌，必须用 </span><strong><strong><span>ISMCTS（不完全信息蒙特卡洛树搜索）</span></strong></strong><span>——先盲猜几组合理的对手手牌塞进模拟世界里推演，而不同模拟世界之间没法共享搜索树，计算量直接成倍叠加。即便把 MCTS 从 Python 移植到 Rust，CPU 吞吐还是远远不够。</span>
+</li>
+<li>
+<strong><strong><span>启发式教师的天花板与高昂的调优成本</span></strong></strong><span>：用 AlphaZero 思路起步需要一批启发式对局做热身（Behavior Cloning）。给伯明翰写启发式规则比想象中繁琐得多，每个时代、每种动作的权重都要反复手调，让 AI 自己去改规则代码又极其耗费 Token。折腾了好几天，才算让纯启发式对局不再动不动破产，均分勉强打到 120 分上下。</span>
+</li>
+</ol>
+</section>
+<section id="1-2-1316-GNN-Transformer">
+
+    <h3>
+    <a href="#1-2-1316-GNN-Transformer"><span>1.2 从 1316 格菜单到 GNN、Transformer，再到暂停</span> </a>
+    </h3>
+<p><span>整个 8 月到 9 月中旬，神经网络的架构其实经历了一轮很密集的试错，核心都在解决“怎么让网络真正看懂一张地图和一把手牌”：</span></p>
+<ul>
+<li>
+<strong><strong><span>分叉头与 4 人同时估分</span></strong></strong><span>：把 1316 维的单一策略输出拆成 </span><code>type_head(7)</code><span>（先估 7 个动作大类的偏好）加 </span><code>goal_head(1316)</code><span>（再估具体槽位），缓解稀疏槽位学不到梯度的问题；同时把价值头从 1 维改成 4 维无 </span><code>tanh</code><span> 输出，一次前向同时估出 4 个人的归一化得分，省掉了对局里换 4 次视角重新编码的开销；顺手加了一个 </span><code>econ_head(2)</code><span> 辅助预测当前收入和现金，逼主干网络记住经济指标。</span>
+</li>
+<li>
+<strong><strong><span>撕掉固定表，改成候选打分</span></strong></strong><span>：放弃 1316 固定动作表。改成由 Rust 引擎先算出当下所有合法的具体走法，把每个候选动作编码成 208 维（随后扩到 235 维）特征向量，网络只负责逐个给候选动作打分，再也不用耗费容量去学“哪些动作合法”。</span>
+</li>
+<li>
+<strong><strong><span>引入 3 层 GNN</span></strong></strong><span>：初代网络把 49 个格子直接取平均，等同于把伯明翰地图剪碎了倒进搅拌机，网络分不清“伯明翰和考文垂相邻”还是隔着大半张图。这一版引入了</span><strong><strong><span>图神经网络（GNN）</span></strong></strong><span>：先把 49 个槽位聚合回城市节点，加上节点和边的位置嵌入，沿着真实的 39 条运河/铁路边（并显式带上经停北/南啤酒农场的 </span><code>via_farms</code><span> 关联）做 </span><strong><strong><span>3 轮边与点的消息传递</span></strong></strong><span>。网络第一次有了拓扑连通的概念。</span>
+</li>
+<li>
+<strong><strong><span>FiLM 与集合上下文</span></strong></strong><span>：动作特征进一步扩到 301 维，用状态向量对每个候选动作做 </span><strong><strong><span>FiLM 调制</span></strong></strong><span>（相当于根据当前局势动态缩放不同动作特征的重要性），并把所有合法候选的平均表征拼进打分器，让网络给某个动作打分时能“货比三家”，知道场上还有哪些替代方案；价值头则用跨局可比的归一化名次 </span><code>rank_head(4)</code><span> 和胜者分类 </span><code>winner_head(4)</code><span> 替代了单局内波动的 z-score。</span>
+</li>
+<li>
+<strong><strong><span>转向 102 个实体 Token 的 Transformer（9 月上旬）</span></strong></strong><span>：手写几百维动作特征维护成本太高，9 月初直接把状态和动作重构为 </span><strong><strong><span>102 个实体 Token</span></strong></strong><span>（49 槽位 + 39 边 + 9 商人 + 4 席位 + 1 全局）送入 </span><strong><strong><span>4 层 Pre-LN Transformer</span></strong></strong><span>（</span><code>d_model=192, heads=6</code><span>），补上位置嵌入、跨节点/边/商人共享的地点嵌入，以及防止 4 个席位信息在全局平均池化里被另外 98 个地图 Token 淹没的分组池化 </span><code>summary_proj</code><span>。动作端不再手写长特征，而是通过索引直接去抓取自己涉及的城市、边、商人、产业和卡牌对应的 Token 表征。随后又补上了绝对分预测头 </span><code>abs_vp_head</code><span> 和防策略崩塌的 KL 散度正则。</span>
+</li>
+</ul>
+
+<figure>
+
+<img alt="平铺池化与图结构表示对比" src="https://github.com/EluvK/eluvk.github.io/raw/master/content/assets/2026-12/deep_birmingham/01-board-vs-graph.png">
+</figure>
+
+<figure class="blockquote">
+<blockquote><p><span>图 1：从早期的平铺池化（丢失空间距离与拓扑连接）演进到原生图节点与关系边结构。</span></p>
+</blockquote>
+
+</figure>
+<p><span>但到了 </span><strong><strong><span>9 月中旬</span></strong></strong><span>，训练彻底卡住了。无论怎么调学习率和探索噪声，自博弈分数就是涨不上去，策略动不动就塌缩成单一套路。我提交了一笔写着 </span><strong><strong><code>Tried, not Tired.</code></strong></strong><span> 的 commit，把项目先挂起了。</span></p>
+<p><span>后来回头复盘，初代（v1）卡死在三个结构性死结上：</span></p>
+<ol>
+<li>
+<strong><strong><span>候选组合爆炸</span></strong></strong><span>：只要保留“宏动作 × 具体用哪张牌 × 从哪拿煤铁酒”的笛卡尔积展开，一个普通回合动辄就是几百个近乎重复的合法候选。MCTS 的模拟次数本来就不多，被几百个分支一摊薄，深度根本展不开，最后不得不靠启发式算法先裁剪出 shortlist——可一旦裁错了，神经网络自己根本学不到。</span>
+</li>
+<li>
+<strong><strong><span>隐藏信息边界不干净</span></strong></strong><span>：最早直接输入了 </span><code>opp_hands(105)</code><span>；9 月重构后虽然拆出了 </span><code>SEAT_HAND_REAL</code><span>、</span><code>SEAT_HAND_SAMPLED</code><span> 和 </span><code>SEAT_HAND_PUBLIC</code><span>，但往席位输入里塞“采样手牌”依然会导致观测空间存在不干净的分布偏移与泄露风险。</span>
+</li>
+<li>
+<strong><strong><span>测试期动作变形</span></strong></strong><span>：最后几天为了看曲线上涨，甚至在代码里加了按最低分过滤样本的 </span><code>min_vp</code><span>，还尝试过把商人开局随机分布写死，已经偏离了真实游戏规则。</span>
+</li>
+</ol>
+<hr>
+</section>
+</section>
+<section id="Part-Two">
+
+    <h2>
+    <a href="#Part-Two"><span>Part Two: 做个对战平台</span> </a>
+    </h2>
+<p><span>中间因为一些事情停歇了两个月。11 月中看到了一个泰国人做的伯明翰对战平台，界面和交互流程做十分优秀，但服务器架在海外，套了完整的 CloudFlare 防护，对于大陆玩家来说访问延迟和断连问题都挺明显，看着还是只有少数人有能力翻出去玩。正好我自己手里已经有一套校验过的 Rust 引擎，干脆顺手自己搭一个联机对战平台。前端的事情虽然我只会皮毛，但是 Gemini 大人神力，仅仅 4 天时间从零到网站部署完成上线，群友打完出第一局对战，到目前 2 周过去，功能持续迭代，每天有四五十人登录，20 局真实对局，几乎已经全面替代了 TTS 平台成为群友的日常选择了。这部分的开发过程给到我的各种震撼太多了可以后面单独写。</span></p>
+<p><span>回归主题，平台搭起来以后，本来初衷是奔着“社区有更现代的地方下棋”去的，但是突然意识到这里还有机会顺便接着做之前停下来的 AI 训练。因为有了真实对局数据，很多之前靠假设解决的问题都能直接用数据验证，甚至还有一个真实的训练场而不仅仅是 AI 自己对弈，混战游戏仅通过自对弈训练是很难覆盖到的。</span></p>
+<ol>
+<li>
+<strong><strong><span>用真实对局做规则回归与基准检验</span></strong></strong><span>：把去除了用户信息的线上对局回放逐手喂给 Rust 引擎做差分校验，彻底补上了 Part One 仅靠手写单元测试难免留下的边缘规则盲区；同时这批高质量对局也可以作为参照基准，用来检验 AI 的打法是不是真的符合人类常识。</span>
+</li>
+<li>
+<strong><strong><span>AI 形态变成无状态在线推理服务</span></strong></strong><span>：既然有了网页端，AI 没必要再死磕在本地单机脚本里，完全可以抽成一个独立隔离的无状态推理服务接进平台里——只接收严格不包含对手暗牌的公共盘面信息，既能在平台里当陪练对手，也能在复盘时给出单步分析。</span>
+</li>
+</ol>
+<p><span>基础设施齐了，11 月下旬干脆把之前那套架构推倒，从头开始写 </span><strong><strong><span>v2</span></strong></strong><span>。</span></p>
+<hr>
+</section>
+<section id="Part-Three-v2-232-6-RGT">
+
+    <h2>
+    <a href="#Part-Three-v2-232-6-RGT"><span>Part Three: v2 重构——无泄露红线、232 维微步与 6 层 RGT</span> </a>
+    </h2>
+<p><span>2026.11</span></p>
+<p><span>重启的第一步不是写网络，而是把 v1 踩过的坑写成几条死规矩：</span></p>
+<ul>
+<li>
+<strong><strong><span>输入绝不允许有任何隐藏信息泄露</span></strong></strong><span>：对手手牌、未翻开牌库顺序、随机数种子全部隔离。测试里专门写了一个检查：哪怕在内存里把对手的三副手牌和剩余牌库全篡改成别的牌，送进网络的张量必须做到</span><strong><strong><span>字节级完全一致</span></strong></strong><span>。</span>
+</li>
+<li>
+<strong><strong><span>不改官方规则，不做低分过滤</span></strong></strong><span>：禁止用 </span><code>min_vp</code><span> 挑食，训练数据全部保留真实对局的自然分布。</span>
+</li>
+<li>
+<strong><strong><span>搜索必须打得过纯直觉</span></strong></strong><span>：任何版本如果加了 MCTS 搜半天，胜率反而不如神经网络看一眼盘面直接拍出来的裸策略，说明结构或者估值一定有问题，不允许往后推进。</span>
+</li>
+</ul>
+<section id="3-1-232-Micro-step-MDP">
+
+    <h3>
+    <a href="#3-1-232-Micro-step-MDP"><span>3.1 根治组合爆炸：232 维 Micro-step MDP</span> </a>
+    </h3>
+<p><span>v1 为什么慢、为什么搜不深？因为人类打伯明翰根本不是一次性在“500 个排列组合”里挑一个，而是</span><strong><strong><span>分步做决定</span></strong></strong><span>。</span></p>
+<p><span>v2 在不重写底层 </span><code>GameState</code><span> 的前提下，在上面套了一层 </span><code>PendingAction</code><span> 状态机，把一个完整的玩家动作拆成 2 到 4 个小步，称为 </span><strong><strong><span>Micro-step（微步）</span></strong></strong><span>：</span></p>
+<ul>
+<li>
+<span>第一步站在回合边界（</span><code>Idle</code><span>），你只需要在几十个宏观目标里拍板：比如“在伯明翰建造 1 级棉纺厂”。</span>
+</li>
+<li>
+<span>选完目标进入执行阶段（</span><code>Pending</code><span>），下一步只问“你要丢手里哪张牌”。如果手头只有唯一一张合法牌（或者全图只有一座煤矿能供煤），状态机不浪费任何思考，</span><strong><strong><span>确定性自动跳过</span></strong></strong><span>。</span>
+</li>
+<li>
+<span>对于双铁路铺设、双研发、多格同时卖货这种会产生顺序重复的动作，按规范序号强制去重。</span>
+</li>
+</ul>
+<p><span>这一刀下去，整个游戏的所有微步被映射到一个</span><strong><strong><span>固定 232 维、且没有任何槽位语义重叠</span></strong></strong><span>的动作空间里（建造目标 76 维、连接边 39 维、研发行业 6 维、卖货格 36 维、地图取煤铁酒格 34 维、商人啤酒 9 维、市场买资源 1 维、27 种牌选牌 27 维，加上贷款/侦察/跳过/结束 4 维）。Part One 那个几百上千个变长候选的噩梦直接消失了。</span></p>
+
+<figure>
+
+<img alt="摊平动作表与232维微步拆解对比" src="https://github.com/EluvK/eluvk.github.io/raw/master/content/assets/2026-12/deep_birmingham/02-flat-vs-microstep.png">
+</figure>
+
+<figure class="blockquote">
+<blockquote><p><span>图 2：左侧是 v1 把动作、手牌和资源路径乘在一起导致的组合爆炸；右侧是 v2 的分步微步状态机与单分支自动推进。</span></p>
+</blockquote>
+
+</figure>
+</section>
+<section id="3-2-27">
+
+    <h3>
+    <a href="#3-2-27"><span>3.2 27 维守恒记牌器与“只出不进”的猜牌头</span> </a>
+    </h3>
+<p><span>以前 v1 用 35 维表示手牌，里面给 5 个商人和 2 个农场留了永远不会出现的地名牌空位，还把一张双产业牌拆成两个行业计数，导致牌堆总数不守恒。</span></p>
+<p><span>v2 把所有卡牌重新整理成精确的 </span><strong><strong><span>27 维 </span><code>CardKind</code></strong></strong><span>：20 座城市地点牌 + 5 种产业牌（棉纺/制造双产业算 1 种）+ 2 种万用牌。因为除了你自己的手牌和所有人明面弃掉的牌外，整副牌库总量是固定的，引擎直接算出一个 25 维的</span><strong><strong><span>公开未现身卡池记牌器</span></strong></strong><span>，并明确区分“运河时代面朝下暗烧 4 张死牌”和“铁路时代 0 张暗烧”。</span></p>
+<p><span>至于对手手里可能握着什么牌，我们在网络末端额外长了一个输出头 </span><strong><strong><code>Opponent Hand Belief Head (B, 3, 25)</code></strong></strong><span>，用公开未现身卡池的对数先验做基准，预测 3 名对手各自持牌的概率分布。关键在于它是</span><strong><strong><span>只输出、绝不反向喂回输入</span></strong></strong><span>的——只在 MCTS 做不完全信息模拟（determinization）抽样假设对手手牌时用来加权，不污染网络对当前局面的观测。</span></p>
+</section>
+<section id="3-3-6-Transformer-RGT">
+
+    <h3>
+    <a href="#3-3-6-Transformer-RGT"><span>3.3 6 层关系图 Transformer（RGT）</span> </a>
+    </h3>
+<p><span>v1 的 Transformer 把 102 个零散格子排成一队做自注意力，注意力矩阵是 </span><span class="math inline">\(102 \times 102\)</span><span>。v2 把所有实体压缩成 </span><strong><strong><span>33 个图原生节点</span></strong></strong><span>（20 城市 + 5 商人 + 2 啤酒农场 + 4 席位 + 1 全局 + 1 Pending）和 </span><strong><strong><span>39 条动态边</span></strong></strong><span>，注意力矩阵直接缩成 </span><span class="math inline">\(33 \times 33\)</span><span>，计算面积减小到原来的约十分之一（9.6 倍），参数量约 </span><strong><strong><span>7.5M</span></strong></strong><span>（</span><code>d_model=256, heads=8</code><span>）。</span></p>
+<p><span>之所以叫 </span><strong><strong><span>Relational Graph Transformer（RGT）</span></strong></strong><span>，是因为它不是普通的序列注意力：在每一层的自注意力打分里，我们直接加上了地图两点间最短路径（SPD）的静态偏置，以及 39 条运河/铁路边当前的实时通行特征偏置（Pairwise Edge Bias）；节点算完一轮交互后，再由两端城市节点对称更新这 39 条边的状态（Dual Edge Update）。</span></p>
+<p><span>简单说，网络在看地图时，眼里既有全局视野（任何两个节点都能直接交换信息），又时刻带着一张实时更新的交通距离导航表。</span></p>
+</section>
+<section id="3-4-140-7">
+
+    <h3>
+    <a href="#3-4-140-7"><span>3.4 批量搜索与 140.7 分启发式教师</span> </a>
+    </h3>
+<p><span>解决 CPU 瓶颈的最后一环是搜索并发：</span><strong><strong><code>BatchedGumbelRunner</code></strong></strong><span>。把几十局游戏的 MCTS 叶子节点评估请求攒到一个批次里再喂给 GPU，GPU 终于不用干等 CPU 吐数据了，用的是对小模拟次数非常友好的 </span><strong><strong><span>Gumbel-MCTS</span></strong></strong><span> 算法。</span></p>
+<p><span>与此同时，顺手用统一 VP 等价评估公式把 Rust 启发式教师也重构了一遍（加了无泄露 2-ply 预判和终局规划），500 局自博弈均分从 116 分提到了 </span><strong><strong><span>140.68 VP</span></strong></strong><span>（胜者均分 157.23 VP，零分局为 0），而且只用 Rust 跑一局只要不到 1 秒。拿这个 140.7 分的教师蒸馏热身并过门禁测试，v2 第一次稳定地打出了“MCTS 搜索明显强于裸 Policy 网络”的结果。</span></p>
+<hr>
+</section>
+</section>
+<section id="Part-Four-v3">
+
+    <h2>
+    <a href="#Part-Four-v3"><span>Part Four: v3 分层大脑与“两时代残差”算账法</span> </a>
+    </h2>
+<p><span>2026.11 下旬</span></p>
+<p><span>v2 跑进自博弈以后，很快又露出了两个新问题：</span></p>
+<ol>
+<li>
+<strong><strong><span>算力浪费</span></strong></strong><span>：走一个完整的“建厂”动作可能要经过 3 个微步（选城 → 选牌 → 选矿），v2 在每个微步里都要把沉重的 6 层 RGT 地图主干重跑一遍，其实这中间地图根本没怎么变。</span>
+</li>
+<li>
+<strong><strong><span>算分笨重且领先躺平</span></strong></strong><span>：让网络直接去猜“这人最后拿多少分”，在运河时代就要猜几十步以后的铁路总分，误差大；而且一旦用了类似 </span><code>tanh</code><span> 这种会饱和的效用函数，AI 只要领先对手十来分，曲线就平了，后面就开始乱打不怎么追分。</span>
+</li>
+</ol>
+<p><span>随后，架构升级到目前的 </span><strong><strong><code>v3-hierarchical</code></strong></strong><span>（参数量约 </span><strong><strong><span>13.81M</span></strong></strong><span>，v4 编码扩展到 36 节点 + 8 张量组，把 </span><code>pending(206)</code><span> 移出 RGT，塞进了最近 12 步公开历史动作 </span><code>history(12, 48)</code><span>）。</span></p>
+<section id="4-1">
+
+    <h3>
+    <a href="#4-1"><span>4.1 每次大动作只读一次图，把思考拆成三层</span> </a>
+    </h3>
+<p><span>通过宏分组前向计算（</span><code>forward_macros</code><span>），现在一个宏观回合无论拆成几个微步，沉重的 6 层 RGT 主干</span><strong><strong><span>只运行一次</span></strong></strong><span>，产出的盘面理解同时交给下面三个专业模块：</span></p>
+
+<figure>
+
+<img alt="v3三层分层网络分工示意" src="https://github.com/EluvK/eluvk.github.io/raw/master/content/assets/2026-12/deep_birmingham/03-v3-three-tier-brain.png">
+</figure>
+
+<figure class="blockquote">
+<blockquote><p><span>图 3：每个宏回合只运行一次 6 层 RGT 编码，结果按职责分发给战略、战术与手牌执行三个层级。</span></p>
+</blockquote>
+
+</figure>
+<ul>
+<li>
+<strong><strong><span>L1 战略规划器（</span><code>StrategicPlanner</code><span>）</span></strong></strong><span>：盯着开局手牌、顺位和最近 12 步全场公开动作历史，先定下几个宏观判断——“本时代剩下的动作大类怎么分配（12 维 </span><code>era_plan</code><span>）”、“这把属于 7 种流派里的哪一种”、“这一回合两步连招打算怎么配合（64 类 </span><code>turn_pair</code><span>）”，以及“自己和三个对手下一动大概想干嘛”。</span>
+</li>
+<li>
+<strong><strong><span>L2 宏观战术头（</span><code>MacroTacticalHead</code><span>）</span></strong></strong><span>：只在回合起点（</span><code>Idle</code><span>）工作，直接决定大方向——去哪座城建什么、修哪条路、卖哪块货，完全不被“等会儿该丢哪张废牌”的细节干扰。</span>
+</li>
+<li>
+<strong><strong><span>L3-A 留牌估价网 + L3-B 执行解码器</span></strong></strong><span>：</span><code>CardValuationNet</code><span> 一次性扫过当前手牌和盘面，给全部 27 种牌打出一个保留价值 </span><code>card_keep_values</code><span>；等进入具体的 </span><code>Pending</code><span> 选牌或取资源步骤时，轻量级的 </span><code>ExecutionDecoder</code><span>（2 层 Cross-Attention）再结合局部状态微调。尤其在选牌时，我们给网络加了一个直接的结构偏置：</span>
+<span class="math display">\[\text{logit}[c] = -\text{card_keep_values}[c] + \delta[c]\]</span>
+<span>意思很直白：默认优先丢掉保留价值最低的牌，除非有明确理由（比如造这座城必须这张地点牌）才去动偏移量 </span><span class="math inline">\(\delta[c]\)</span><span>。</span>
+</li>
+</ul>
+<p><span>配合这个结构，我们在搜索树内部顺手做了</span><strong><strong><span>树内宏折叠弃牌（Macro-Collapsed Card Folding）</span></strong></strong><span>：除了搜索根节点（玩家真正要出手的那一步）必须仔细权衡用哪张牌外，推演树深处的纯弃牌或深层选牌分支，直接拿 </span><code>-card_keep_values</code><span> 贪心挑最不值钱的牌快进，不浪费推理算力。实测在 </span><code>full_sims = 24</code><span> 的搜索配置下，总 GPU 评估次数直接下降了 </span><strong><strong><span>29.6%</span></strong></strong><span>。</span></p>
+</section>
+<section id="4-2">
+
+    <h3>
+    <a href="#4-2"><span>4.2 望远镜算分法：落袋为安 + 预测增量分布</span> </a>
+    </h3>
+<p><span>关于怎么估分，v3 做了一个很符合伯明翰计分机制的拆解。一场比赛打到一半，有很多分数其实是</span><strong><strong><span>已经锁死、不用再猜的</span></strong></strong><span>：运河时代已有的分、当前时代已经翻面的板块分、当前连线稳吃的分。</span></p>
+<p><span>我们把这些严格无泄露的确定得分在 Rust 侧直接算成 </span><span class="math inline">\(\mathrm{VP}_{\text{known}}\)</span><span>，网络再也不用从零拟合总分，而是拆成两段残差去预测未来的未知增量：</span></p>
+
+<figure>
+
+<img alt="两时代残差望远镜算分拆解" src="https://github.com/EluvK/eluvk.github.io/raw/master/content/assets/2026-12/deep_birmingham/04-vp-telescoping.png">
+</figure>
+
+<figure class="blockquote">
+<blockquote><p><span>图 4：已知锁定分数直接精确计算，网络只用 HL-Gauss 分布预测运河与铁路两个时代的未来得分增量。</span></p>
+</blockquote>
+
+</figure>
+<p><span>这里还用了一个叫 </span><strong><strong><span>HL-Gauss</span></strong></strong><span> 的分布分类头：相比直接让神经网络回归一个单点数字（容易被极个别高分或崩盘局拉偏），它把未来增量切分成一个个区间桶——运河未来预测 </span><strong><strong><span>52 个分桶</span></strong></strong><span>（覆盖 </span><code>[-10, 120]</code><span>），铁路未来预测 </span><strong><strong><span>76 个分桶</span></strong></strong><span>（覆盖 </span><code>[-10, 180]</code><span>），让网络输出一条平滑的概率分布再求期望。</span></p>
+<p><span>在 MCTS 搜索树内部回传分数时，v3 彻底抛弃了会饱和的 </span><code>tanh</code><span>，改用</span><strong><strong><span>线性真实分差效用 </span><span class="math inline">\(U_{\text{VP}}\)</span></strong></strong><span>：同时考虑自己比第二名高几分（权重 </span><code>0.55</code><span>）、比全场平均高几分（</span><code>0.35</code><span>）、绝对分高出 100 分基准多少（</span><code>0.10</code><span>），再加上一点胜率权重（在铁路末盘 R5–R8 还会把胜率权重拉高，强化残局翻盘意识）。领先后继续多拿的每一分都会线性反映在效用里，不会再“领先就躺平”。</span></p>
+<p><span>再往后的几个训练阶段（Stage 4–5），主要是给训练加上了多历史版本对抗的 </span><strong><strong><span>PFSP League 对手池</span></strong></strong><span>、高质量对局策略锚定与防退化约束，以及运河开局多样化调度，把底座训稳。</span></p>
+<hr>
+</section>
+</section>
+<section id="Part-Five">
+
+    <h2>
+    <a href="#Part-Five"><span>Part Five: 复盘抓错与零初始化补丁</span> </a>
+    </h2>
+<p><span>2026.11 底 – 12 月初</span></p>
+<p><span>到了 13.81M 这个参数规模，每次从头练一遍周期太长。近期的研发模式变成了：</span><strong><strong><span>用诊断工具把模型在实战复盘里的典型失误案例抓出来 → 不破坏已有权重，外挂零初始化小模块热启动 → 做定向反事实校准</span></strong></strong><span>。</span></p>
+<ul>
+<li>
+<strong><strong><span>Stage 6（图感知选牌与纯弃牌约束）</span></strong></strong><span>：复盘发现，L3-A 对 20 张城市牌估价不错，但对 5 类产业牌和 2 类万用牌有时估不准——因为它和地图上哪些城市还有空位没直接打通；而且在贷款、研发这种“纯弃牌”步骤里，L3-B 偶尔会越权推翻 L3-A 的留牌排序。于是在 </span><code>CardValuationNet</code><span> 里接了一条带掩码的地图交叉注意力（</span><code>ind_card_graph_*</code><span>），并在纯弃牌阶段对偏移量 </span><span class="math inline">\(\delta\)</span><span> 加上 L2 惩罚。新接上去的投影层权重初始化为全零，加载老 Checkpoint 时输出与改之前</span><strong><strong><span>字节级完全一致</span></strong></strong><span>，热启动无缝接着训。</span>
+</li>
+<li>
+<strong><strong><span>Stage 7 &amp; v3h（防自覆与时序资产校准）</span></strong></strong><span>：在单步决策诊断里又揪出一个典型失误——AI 有时候会在运河或铁路时代，把自己在场上建好、明明能一直躺着吃分的 2 级以上高级厂给</span><strong><strong><span>自拆翻建（Overbuild）</span></strong></strong><span>盖掉了。</span>
+<span>这次甚至连引擎编码（</span><code>STATE_TOKEN_SCHEMA_VERSION = 4</code><span>）都没改，直接在模型内部从原始槽位张量即时派生出两套辅助特征，同样用零初始化残差挂进打分头和价值头：</span>
+<span>1. </span><code>build_slot</code><span>（从 12 维扩到 16 维）：专门算清楚当前建造位是空位、还是即将消亡的运河 1 级厂、还是跨时代存量高级厂，把“自覆后的净两时代 VP 增减”直接摆到台面上。</span>
+<span>2. </span><code>seat_asset_val</code><span>（从 10 维扩到 28 维）：把玩家面板上还剩多少行业板块、已消耗数与在板数差值，以及“存量资产 × 剩余轮次（</span><code>rounds_remaining</code><span>）”的时序紧迫感塞进价值上下文。</span>
+<span>模型权重升级时，热启动器会自动把旧权重矩阵的缺失列补零，保证平稳过渡。随后通过专门写的反事实校准脚本，对这些容易出现价值反转的局面制造“拆 vs 不拆”的平行对照样本，直接对齐 MCTS 的线性 </span><span class="math inline">\(U_{\text{VP}}\)</span><span> 效用差做成对校准。</span>
+</li>
+</ul>
+<hr>
+</section>
+<section id="s-1">
+
+    <h2>
+    <a href="#s-1"><span>演进速查表</span> </a>
+    </h2>
+<table>
+<tr>
+<td><span>代际与时间</span></td>
+<td><span>状态表示</span></td>
+<td><span>动作空间</span></td>
+<td><span>价值与搜索</span></td>
+<td><span>参数规模</span></td>
+</tr>
+<tr>
+<td><span>-</span></td>
+<td><span>-</span></td>
+<td><span>-</span></td>
+<td><span>-</span></td>
+<td><span>-</span></td>
+</tr>
+<tr>
+<td><strong><strong><span>v0 MLP</span></strong></strong><span> (</span><code>2026.08</code><span>)</span></td>
+<td><span>49 槽位 + 39 边平铺池化（含对手真实手牌）</span></td>
+<td><span>1316 固定动作表</span></td>
+<td><span>单标量 </span><code>tanh</code><span> z-score / 常规 ISMCTS</span></td>
+<td><span>~0.55M</span></td>
+</tr>
+<tr>
+<td><strong><strong><span>v1 GNN/FiLM</span></strong></strong><span> (</span><code>2026.08 下旬</code><span>)</span></td>
+<td><span>节点/边 3 轮消息传递</span></td>
+<td><span>变长候选特征（最高 301 维）+ 集合上下文</span></td>
+<td><span>4P Rank + Winner 头</span></td>
+<td><span>~0.6M</span></td>
+</tr>
+<tr>
+<td><strong><strong><span>v1 Transformer</span></strong></strong><span> (</span><code>2026.09</code><span>)</span></td>
+<td><span>102 实体 Token（4 层 Transformer，混有采样手牌）</span></td>
+<td><span>实体索引引用候选</span></td>
+<td><span>4P Value / Winner / AbsVP</span></td>
+<td><span>~2.0M</span></td>
+</tr>
+<tr>
+<td><strong><strong><span>v2 RGT</span></strong></strong><span> (</span><code>2026.11</code><span>)</span></td>
+<td><span>33 图节点 + 39 边（严格无泄露 + 27 维记牌器）</span></td>
+<td><span>232 维固定 Micro-step MDP</span></td>
+<td><span>4P 标量头 + 跨局 </span><code>BatchedGumbelRunner</code><span></span></td>
+<td><span>~7.5M</span></td>
+</tr>
+<tr>
+<td><strong><strong><span>v3-hierarchical</span></strong></strong><span> (</span><code>2026.11 – 12</code><span>)</span></td>
+<td><span>v4 36 图节点 + 12 步历史 + 内部自覆/时序残差</span></td>
+<td><span>L1/L2/L3 分层 + 树内宏折叠弃牌</span></td>
+<td><span>已知分 + 52/76 桶 HL-Gauss + 线性 </span><span class="math inline">\(U_{\text{VP}}\)</span><span></span></td>
+<td><span>~13.88M</span></td>
+</tr>
+</table>
+<p><span>到这里，网络的大框架暂时不打算大改了，后面主要还是看实战复盘里哪里下得蠢，就针对性地打补丁。至于几天之内把对战平台从零搭起来那段经历，等有空再单独写一篇。</span></p>
+</section>
+</article>
+  </main>
+
+  <footer class="site-footer">
+    <p>
+      <a href="https://github.com/EluvK/eluvk.github.io/edit/master/content/posts/2026-12-02-deep-birmingham.dj">
+        <svg class="icon"><use href="/assets/icons.svg#edit"/></svg>
+        Fix typo
+      </a>
+      <a href="/feed.xml">
+        <svg class="icon"><use href="/assets/icons.svg#rss"/></svg>
+        Subscribe
+      </a>
+      <a href="mailto:eluvk.dev+blog@gmail.com">
+        <svg class="icon"><use href="/assets/icons.svg#email"/></svg>
+        Get in touch
+      </a>
+      <a href="https://github.com/EluvK">
+        <svg class="icon"><use href="/assets/icons.svg#github"/></svg>
+        EluvK
+      </a>
+    </p>
+  </footer>
+</body>
+
+</html>
